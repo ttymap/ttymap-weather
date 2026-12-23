@@ -18,6 +18,11 @@ M.TAIL = 10
 M.EVERY = 1 / 12
 -- No trail is drawn below this many m/s, so a calm leaves the map be.
 M.CALM = 3
+-- Seconds between steps in 3D, where each step redraws the whole picture.
+-- Between them the same lines are drawn, so the map is not redrawn.
+M.STEP_3D = 1 / 30
+-- Leeway for ticks that come a little early: two 60 Hz ticks are one step.
+local EARLY = 1 / 120
 
 local DEG = 2 * math.pi * 6378137 / 360
 
@@ -47,7 +52,7 @@ local function band(speed)
     return b
 end
 
-function M.new() return { trails = {}, clock = 0 } end
+function M.new() return { trails = {}, lines = {} } end
 
 local function spawn(frame)
     local w, h = frame:area_width(), frame:area_height()
@@ -113,6 +118,19 @@ function M.step(state, frame, dt, wind, style)
         end
     end
     return out
+end
+
+--- The lines to draw at `t` (seconds): a step by the time since the last
+--- one, at every call on the flat map, in 3D only once `STEP_3D` has
+--- passed and otherwise the very same lines as before.
+function M.tick(state, frame, t, three_d, wind, style)
+    if state.at and three_d and t - state.at < M.STEP_3D - EARLY then
+        return state.lines
+    end
+    local dt = state.at and t - state.at or 0
+    state.at = t
+    state.lines = M.step(state, frame, dt, wind, style)
+    return state.lines
 end
 
 return M

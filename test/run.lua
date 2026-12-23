@@ -180,6 +180,85 @@ test("trails move the way the arrows point", function(S)
     assert(agree >= total * 0.8, ("%d of %d trails go the arrows' way"):format(agree, total))
 end)
 
+-- Ticks at 60 Hz with the jitter of a real loop, a little short and long.
+local function lines_per_tick(S, seconds)
+    local out = {}
+    for n = 1, math.floor(seconds * 60) do
+        S.tick(n % 2 == 0 and 0.0163 or 0.0170)
+        out[n] = S.lines
+    end
+    return out
+end
+
+local function same(a, b)
+    if #a ~= #b then return false end
+    for n = 1, #a do
+        if a[n].color ~= b[n].color or #a[n].pts ~= #b[n].pts then return false end
+        for m = 1, #a[n].pts do
+            if a[n].pts[m][1] ~= b[n].pts[m][1] or a[n].pts[m][2] ~= b[n].pts[m][2] then return false end
+        end
+    end
+    return true
+end
+
+local function steps(frames)
+    local n = 0
+    for k = 2, #frames do if not same(frames[k], frames[k - 1]) then n = n + 1 end end
+    return n
+end
+
+test("trails step every frame on the flat map and 30 a second in 3D, the same lines between", function(S)
+    S.keys.W()
+    S.ticks_for(2)
+    local flat = steps(lines_per_tick(S, 2))
+    assert(flat >= 115, ("flat map: %d steps in 2 s"):format(flat))
+    S.cam.mode = "3d"
+    S.ticks_for(2)
+    local frames = lines_per_tick(S, 2)
+    local d3 = steps(frames)
+    assert(d3 >= 56 and d3 <= 62, ("3D: %d steps in 2 s"):format(d3))
+    for k = 2, #frames do assert(#frames[k] > 0, "a frame without trails") end
+end)
+
+test("while the camera moves the trails ask for no frames of their own, and still again they do", function(S)
+    S.cam.mode = "3d"
+    S.keys.W()
+    S.ticks_for(1)
+    assert(S.animating(), "still: no frames asked")
+    for n = 1, 30 do
+        S.cam.heading = n * 2
+        S.tick(1 / 60)
+        assert(not S.animating(), "moving: frames asked at tick " .. n)
+        assert(#S.lines > 0, "moving: no trails")
+    end
+    S.ticks_for(0.2, 1 / 60)
+    assert(S.animating(), "still again: no frames asked")
+    assert(S.ticking() == 1, "ticks left behind")
+end)
+
+test("in 3D the trails move as fast over the ground as on the flat map", function(S)
+    local flow = require("plugin.weather.flow")
+    flow.CELLS_PER_TRAIL = S.frame:area_width() * S.frame:area_height()
+    flow.LIFE_MIN, flow.LIFE_MAX = 100, 100
+    local function wind() return 10, 0 end
+    local function pace(three_d)
+        math.randomseed(7)
+        local state, t = flow.new(), 0
+        flow.tick(state, S.frame, t, three_d, wind, "dark")
+        local tr = state.trails[1]
+        local from = tr.lon
+        for n = 1, 60 do
+            t = t + (n % 2 == 0 and 0.0163 or 0.0170)
+            flow.tick(state, S.frame, t, three_d, wind, "dark")
+        end
+        assert(state.trails[1] == tr, "the trail started again")
+        return (tr.lon - from) / state.at
+    end
+    local flat, d3 = pace(false), pace(true)
+    assert(flat > 0, "the trail did not move")
+    assert(math.abs(flat - d3) < flat * 0.001, ("flat %.6f°/s, 3D %.6f°/s"):format(flat, d3))
+end)
+
 test("on a ttymap without animate or halo the trails still draw", function(S)
     S.old = true
     S.keys.W()

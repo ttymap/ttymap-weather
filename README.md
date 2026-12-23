@@ -21,12 +21,16 @@ another key with `ttymap.keymap.set("weather", "<key>")`.
 - `glyph-speed`: an arrow and the speed at each point, coloured by the speed.
   The arrows keep clear of the map's names.
 - `flow`: short trails that move the way the wind blows, redder where it is
-  stronger, painted every frame while they show. Air under 3 m/s draws
-  nothing, so the map stays readable.
+  stronger. Air under 3 m/s draws nothing, so the map stays readable.
 
-On a ttymap without `on_tick`'s `animate` option the trails move at the map's
-overlay rate, and without `halo = false` they draw with the dark band of an
-ordinary line; nothing else changes.
+The trails step 60 times a second on the flat map and 30 in 3D, where each
+step redraws the whole picture; they cover the same ground a second either
+way. Moving, turning or zooming the map keeps its frame rate, and
+the trails stay on the ground while it moves.
+
+On a ttymap without `on_tick`'s `animate` option the trails move
+at the map's overlay rate, and without `halo = false` they draw with the dark
+band of an ordinary line; nothing else changes.
 
 Both follow `ttymap.opt.render.style`, with deeper colours for `"bright"`.
 

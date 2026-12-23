@@ -128,7 +128,9 @@ local function wind_at(lon, lat)
 end
 
 local flow_state = flow.new()
-local flow_at = nil
+-- The camera moved within this many seconds: it is moving.
+local MOVING_SECS = 0.1
+local camera_moving = false
 
 ------------------------------------------------------------
 -- Requests
@@ -480,6 +482,13 @@ local function on_tick(frame)
     if k ~= last_cam then
         last_cam, moved_at, dirty = k, t, true
     end
+    -- A moving camera already redraws the map every frame and takes the
+    -- trails along; asking for frames too would draw each one twice.
+    local moving = t - moved_at < MOVING_SECS
+    if moving ~= camera_moving then
+        camera_moving = moving
+        ensure_tick()
+    end
     if dirty and t - moved_at >= settings.settle_secs then
         dirty = false
         relayout(frame)
@@ -496,9 +505,7 @@ local function on_tick(frame)
     end
     if marks_dirty then build_marks(frame) end
     if settings.look == "flow" and layout then
-        local dt = flow_at and t - flow_at or 0
-        flow_at = t
-        local trails = flow.step(flow_state, frame, dt, wind_at, style)
+        local trails = flow.tick(flow_state, frame, t, frame:camera().mode == "3d", wind_at, style)
         for n = 1, #trails do
             draw_trail(frame, trails[n][1], trails[n][2])
         end
@@ -520,7 +527,7 @@ end
 
 ensure_tick = function()
     local need = overlay or point ~= nil
-    local animate = need and overlay and settings.look == "flow"
+    local animate = need and overlay and settings.look == "flow" and not camera_moving
     if tick and (not need or animate ~= animating) then
         tick:remove()
         tick = nil
@@ -538,7 +545,7 @@ local function set_overlay(on)
         last_cam, dirty = nil, true
     else
         if marks then marks:remove(); marks = nil end
-        flow_state, flow_at = flow.new(), nil
+        flow_state = flow.new()
         if credit and not point then credit:remove(); credit = nil end
         wanted, queue, layout = {}, {}, nil
         for _, b in pairs(blocks) do
@@ -564,7 +571,7 @@ local function set_look(name)
     if name == settings.look then return end
     settings.look = name
     marks_dirty = true
-    flow_state, flow_at = flow.new(), nil
+    flow_state = flow.new()
     ensure_tick()
 end
 

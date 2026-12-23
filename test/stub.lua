@@ -145,7 +145,10 @@ function S.tick(dt)
     dt = dt or 0.1
     S.clock = S.clock + dt
     S.texts, S.lines = {}, {}
-    for fn in pairs(S.ticks) do fn(S.frame, dt) end
+    -- As ttymap, from a list taken first: a tick may remove itself or add one.
+    local fns = {}
+    for fn in pairs(S.ticks) do fns[#fns + 1] = fn end
+    for _, fn in ipairs(fns) do fn(S.frame, dt) end
 end
 
 function S.ticks_for(seconds, dt)
