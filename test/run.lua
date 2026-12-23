@@ -31,6 +31,14 @@ local function test(name, fn)
     if not ok then failed = failed + 1 end
 end
 
+local ARROW_TO = { ["↑"] = 0, ["↗"] = 45, ["→"] = 90, ["↘"] = 135, ["↓"] = 180, ["↙"] = 225, ["←"] = 270, ["↖"] = 315 }
+
+-- The arrow of a label and its speed: "↙", 12 for " ↙12 ".
+local function arrow_of(label)
+    local a, n = (label or ""):match("^ ?([^%d ]+)(%d+) ?$")
+    if a and ARROW_TO[a] then return a, tonumber(n) end
+end
+
 local function count(t, pred)
     local n = 0
     for _, v in ipairs(t) do if pred(v) then n = n + 1 end end
@@ -90,29 +98,111 @@ test("the next start answers from disk, an hour later from the network", functio
     assert(#S2.requests > 0, "not asked after the hour")
 end)
 
-test("arrows draw lines coloured by speed, numbers temperatures, rain shades", function(S)
+test("glyph-speed shows each point's arrow and speed, coloured by the speed", function(S)
+    local look = require("plugin.weather.look")
     S.commands["Toggle weather"]()
     S.ticks_for(2)
-    assert(S.polylines > 0, "no arrows")
-    S.call("weather", { look = "numbers" })
-    S.ticks_for(2)
     local m = S.all_marks()
-    assert(count(m, function(x) return x.label and x.label:find("°") end) > 10, "no temperatures")
-    assert(count(m, function(x) return x.label and x.label:find("mm") end) > 0, "no rain")
-    S.call("weather", { look = "rain" })
-    S.ticks_for(2)
-    m = S.all_marks()
-    assert(count(m, function(x) return x.glyph and x.glyph:find("[░▒▓█]") end) > 10, "no rain field")
+    assert(count(m, function(x) return arrow_of(x.label) end) > 10, "no arrows")
+    for _, x in ipairs(m) do
+        local speed = tonumber(x.label:match("%d+"))
+        assert(x.color == look.color(speed, "dark") or x.color == look.color(speed - 0.5, "dark")
+            or x.color == look.color(speed + 0.49, "dark"), x.label .. " " .. x.color)
+    end
+    assert(S.polylines == 0, "lines drawn")
+    assert(not S.animating(), "asked for frames while still")
 end)
 
-test("the rain field leaves the map's names clear", function(S)
-    S.labels = { { text = "Tokyo", col = 120, row = 33 } }
-    S.call("weather", { on = true, look = "rain" })
+test("the bright style colours the speeds deeper", function(S)
+    ttymap.opt.render.style = "bright"
+    local look = require("plugin.weather.look")
+    S.commands["Toggle weather"]()
     S.ticks_for(2)
-    for _, m in ipairs(S.all_marks()) do
-        if m.glyph and m.glyph:find("[░▒▓█]") then
-            local col, row = S.frame:project(m.lon, m.lat)
-            assert(not (row == 33 and col >= 119 and col <= 125), "shade over Tokyo")
+    local bright = {}
+    for _, e in ipairs(look.WIND.bright) do bright[e[2]] = true end
+    local m = S.all_marks()
+    assert(#m > 0 and count(m, function(x) return bright[x.color] end) == #m, "a dark-style colour")
+end)
+
+test("W switches to trails that ask for every frame, and back", function(S)
+    S.commands["Toggle weather"]()
+    S.ticks_for(2)
+    local n = #S.requests
+    S.keys.W()
+    S.ticks_for(2)
+    assert(S.animating(), "trails without frames")
+    assert(#S.lines > 50, "few trails: " .. #S.lines)
+    for _, l in ipairs(S.lines) do assert(l.opts and l.opts.halo == false, "a trail with a halo") end
+    assert(#S.all_marks() == 0, "arrows under the trails")
+    assert(#S.requests == n, "switching asked " .. (#S.requests - n))
+    S.keys.W()
+    S.ticks_for(2)
+    assert(not S.animating() and #S.lines == 0, "trails left")
+    assert(#S.all_marks() > 10, "no arrows back")
+end)
+
+test("W turns the weather on, and off stops the frames", function(S)
+    S.keys.W()
+    S.ticks_for(2)
+    assert(S.animating())
+    S.commands["Toggle weather"]()
+    assert(S.ticking() == 0 and not S.animating())
+end)
+
+test("trails move the way the arrows point", function(S)
+    S.commands["Toggle weather"]()
+    S.ticks_for(2)
+    local arrows = {}
+    for _, x in ipairs(S.all_marks()) do
+        local a, speed = arrow_of(x.label)
+        if speed >= 3 then arrows[#arrows + 1] = { x.lon, x.lat, ARROW_TO[a] } end
+    end
+    S.keys.W()
+    S.ticks_for(2)
+    local agree, total = 0, 0
+    for _, l in ipairs(S.lines) do
+        local h, t = l.pts[1], l.pts[#l.pts]
+        local dx, dy = (h[1] - t[1]) * math.cos(math.rad(h[2])), h[2] - t[2]
+        if dx * dx + dy * dy > 1e-8 then
+            local best, bd = nil, math.huge
+            for _, a in ipairs(arrows) do
+                local d = (a[1] - h[1]) ^ 2 + (a[2] - h[2]) ^ 2
+                if d < bd then best, bd = a, d end
+            end
+            if best then
+                total = total + 1
+                local diff = math.abs((math.deg(math.atan(dx, dy)) - best[3] + 540) % 360 - 180)
+                if diff <= 67.5 then agree = agree + 1 end
+            end
+        end
+    end
+    assert(total > 20, "trails did not move")
+    assert(agree >= total * 0.8, ("%d of %d trails go the arrows' way"):format(agree, total))
+end)
+
+test("on a ttymap without animate or halo the trails still draw", function(S)
+    S.old = true
+    S.keys.W()
+    S.ticks_for(2)
+    assert(S.ticking() == 1 and not S.animating())
+    assert(#S.lines > 50, "no trails")
+    for _, l in ipairs(S.lines) do assert(l.opts == nil, "halo sent to an old ttymap") end
+end)
+
+test("the arrows keep clear of the map's names, flat and 3D", function(S)
+    S.labels = { { text = "Tokyo", col = 120, row = 33 } }
+    for _, mode in ipairs({ "2d", "3d" }) do
+        S.cam.mode = mode
+        S.call("weather", { on = false })
+        S.call("weather", { on = true })
+        S.ticks_for(2)
+        local m = S.all_marks()
+        assert(#m > 10, mode .. ": no arrows")
+        for _, x in ipairs(m) do
+            local col, row = S.frame:project(x.lon, x.lat)
+            local first = col + 1
+            local last = first + utf8.len(x.label) - 1
+            assert(not (row == 33 and last >= 119 and first <= 125), mode .. ": " .. x.label .. " over Tokyo")
         end
     end
 end)

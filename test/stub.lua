@@ -10,8 +10,10 @@ package.path = here .. "lua/?.lua;" .. here .. "lua/?/init.lua;"
 local json = dofile(here .. "test/json.lua")
 
 local S = {
-    clock = 0, wall = 1723802400, ticks = {}, marks = {}, commands = {}, ctl = {},
-    windows = {}, notes = {}, polylines = 0,
+    clock = 0, wall = 1723802400, ticks = {}, marks = {}, commands = {}, keys = {}, ctl = {},
+    windows = {}, notes = {}, polylines = 0, lines = {},
+    animate = {},      -- tick fn → asked for every frame
+    old = false,       -- a ttymap without on_tick's animate and polyline's halo
     disk = {},         -- url → { body, at }
     answers = {},      -- { { pattern, body | false, err } }
     requests = {},     -- urls asked of the network
@@ -48,7 +50,11 @@ S.frame = {
     place = function() return nil end,
     show_ui = function() return true end,
     text_at = function(_, col, row, text) S.texts[#S.texts + 1] = { col = col, row = row, text = text } end,
-    polyline = function() S.polylines = S.polylines + 1 end,
+    polyline = function(_, pts, color, opts)
+        if opts and opts.halo ~= nil and S.old then error('polyline: unknown field "halo" (alt)') end
+        S.polylines = S.polylines + 1
+        S.lines[#S.lines + 1] = { pts = pts, color = color, opts = opts }
+    end,
 }
 
 local function handle(list, item)
@@ -94,8 +100,20 @@ ttymap = {
     http = { fetch_cached = function(url, ttl, opts) return job(url, opts, ttl) end },
     now = function() return S.clock end,
     notify = function(msg) S.notes[#S.notes + 1] = msg end,
-    on_tick = function(fn) return handle(S.ticks, fn) end,
-    register_palette_command = function(spec) S.commands[spec.label] = spec.invoke; return handle({}, spec) end,
+    opt = { render = { style = "dark" } },
+    on_tick = function(fn, opts)
+        if opts and opts.animate ~= nil and S.old then error('on_tick: unknown field "animate" (before_map)') end
+        S.animate[fn] = opts and opts.animate or nil
+        local h = handle(S.ticks, fn)
+        local remove = h.remove
+        function h.remove() S.animate[fn] = nil; remove() end
+        return h
+    end,
+    register_palette_command = function(spec)
+        S.commands[spec.label] = spec.invoke
+        if spec.key then S.keys[spec.key] = spec.invoke end
+        return handle({}, spec)
+    end,
     ctl = { handle = function(name, _, fn) S.ctl[name] = fn end },
     map = {
         camera = function() return S.cam end,
@@ -126,7 +144,7 @@ os.time = function(t) if t then return real_time(t) end return S.wall end
 function S.tick(dt)
     dt = dt or 0.1
     S.clock = S.clock + dt
-    S.texts = {}
+    S.texts, S.lines = {}, {}
     for fn in pairs(S.ticks) do fn(S.frame, dt) end
 end
 
@@ -147,6 +165,10 @@ function S.all_marks()
         for _, m in ipairs(h.list) do out[#out + 1] = m end
     end
     return out
+end
+
+function S.animating()
+    return next(S.animate) ~= nil
 end
 
 function S.ticking()

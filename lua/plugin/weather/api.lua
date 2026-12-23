@@ -11,9 +11,11 @@ M.FORECAST = "https://api.open-meteo.com/v1/forecast"
 -- The same models' past runs, for a past `at`.
 M.HISTORICAL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 
--- Five variables: under the ten that count as one call per location.
-M.LATTICE_VARS = "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,weather_code"
-M.POINT_VARS = M.LATTICE_VARS .. ",precipitation_probability"
+-- The lattice needs the wind; the point's window the rest too. Under ten
+-- variables count as one call per location.
+M.LATTICE_VARS = "wind_speed_10m,wind_direction_10m"
+M.POINT_VARS = "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,weather_code,"
+    .. "precipitation_probability"
 
 -- The models behind the best match update every hour or more seldom.
 M.TTL_SECS = 3600

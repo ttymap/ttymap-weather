@@ -16,6 +16,8 @@ M.PACE = 0.9
 M.TAIL = 10
 -- Seconds between the positions it keeps.
 M.EVERY = 1 / 12
+-- No trail is drawn below this many m/s, so a calm leaves the map be.
+M.CALM = 3
 
 local DEG = 2 * math.pi * 6378137 / 360
 
@@ -28,23 +30,26 @@ local function mix(hex, toward, f)
     return out
 end
 
--- Wind colours, and the same faded toward the dark map for the tails.
-local BG = "#141a2a"
+-- Wind colours per style, and the same faded toward the map's ground
+-- for the tails.
 local HEADS, TAILS = {}, {}
-for n, s in ipairs(look.WIND) do
-    HEADS[n] = s[2]
-    TAILS[n] = mix(s[2], BG, 0.55)
+for style, scale in pairs(look.WIND) do
+    HEADS[style], TAILS[style] = {}, {}
+    for n, s in ipairs(scale) do
+        HEADS[style][n] = s[2]
+        TAILS[style][n] = mix(s[2], look.GROUND[style], 0.35)
+    end
 end
 
 local function band(speed)
     local b = 1
-    for n, s in ipairs(look.WIND) do if speed >= s[1] then b = n end end
+    for n, s in ipairs(look.WIND.dark) do if speed >= s[1] then b = n end end
     return b
 end
 
 function M.new() return { trails = {}, clock = 0 } end
 
-local function spawn(frame, alt)
+local function spawn(frame)
     local w, h = frame:area_width(), frame:area_height()
     for _ = 1, 8 do
         local lon, lat = frame:unproject(math.random(0, w - 1), math.random(0, h - 3))
@@ -56,8 +61,10 @@ local function spawn(frame, alt)
 end
 
 --- Move every trail by `dt` seconds of `wind(lon, lat)` (→ east, north
---- m/s toward, or nil) and return the lines to draw: { points, color }.
-function M.step(state, frame, dt, wind)
+--- m/s toward, or nil) and return the lines to draw, in `style`'s
+--- colours: { points, color }.
+function M.step(state, frame, dt, wind, style)
+    local heads, tails = HEADS[style] or HEADS.dark, TAILS[style] or TAILS.dark
     local w, h = frame:area_width(), frame:area_height()
     local want = math.floor(w * h / M.CELLS_PER_TRAIL)
     local mpc = frame:meters_per_cell() or 1000
@@ -91,16 +98,16 @@ function M.step(state, frame, dt, wind)
                 if #t.pts > M.TAIL then t.pts[#t.pts] = nil end
             end
             local pts = t.pts
-            if #pts >= 2 and t.speed >= 1 then
+            if #pts >= 2 and t.speed >= M.CALM then
                 local b = band(t.speed)
                 local head = { { t.lon, t.lat } }
                 local half = math.max(2, #pts // 2)
                 for m = 1, half do head[#head + 1] = pts[m] end
-                out[#out + 1] = { head, HEADS[b] }
+                out[#out + 1] = { head, heads[b] }
                 if #pts > half then
                     local tail = {}
                     for m = half, #pts do tail[#tail + 1] = pts[m] end
-                    out[#out + 1] = { tail, TAILS[b] }
+                    out[#out + 1] = { tail, tails[b] }
                 end
             end
         end

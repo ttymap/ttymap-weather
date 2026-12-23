@@ -1,8 +1,9 @@
--- weather: the weather over the map, from Open-Meteo.
+-- weather: the wind over the map, from Open-Meteo.
 --
--- Wind, temperature and rain on a sparse lattice of points over what the
--- map shows, flat or 3D, and a window for one chosen point. Off until
--- "Toggle weather"; while off it registers no tick and asks nothing.
+-- The wind on a sparse lattice of points over what the map shows, flat or
+-- 3D, as arrows with their speed or as trails that drift with it, and a
+-- window for one chosen point. Off until "Toggle weather" or `W`; while
+-- off it registers no tick and asks nothing.
 --
 -- Requests: the lattice is fixed in degrees and asked for in blocks
 -- (`lattice.lua`), only once the map has been still for `settle_secs`,
@@ -19,8 +20,8 @@ local fmt = require("ttymap.fmt")
 local window = require("ttymap.window")
 
 local DEFAULTS = {
-    look = "arrows",      -- "arrows" | "numbers" | "rain" | "glyph" | "glyph-speed"
-    stride = 1,           -- ask for every n-th lattice point each way, interpolate the rest
+    look = "glyph-speed", -- "glyph-speed" | "flow"
+    stride = 4,           -- ask for every n-th lattice point each way, interpolate the rest
     at = false,           -- a past time to show, "2024-08-16T09:00Z"; false = now
     endpoint = false,     -- another Open-Meteo compatible URL
     settle_secs = 0.7,    -- how long the map stays still before it asks
@@ -47,8 +48,9 @@ local inflight = 0
 local layout = nil
 local wanted = {}     -- block keys the layout needs
 local marks_dirty = false
-local lines = {}      -- { points, color } drawn each frame (the "arrows" look)
-local line_opts = {}
+local style = "dark"
+local labels_seen = nil -- the map's names when the marks were built
+local labels_at = 0
 
 local last_cam, moved_at, dirty = nil, 0, true
 local last_check = 0
@@ -79,44 +81,29 @@ local function asked_value(level, i, j)
     local s = values[lattice.key(level, i, j)]
     if not s then return nil end
     local n = api.hour_index(s, now_t())
-    return {
-        temp = s.temp[n], precip = s.precip[n], speed = s.speed[n], dir = s.dir[n],
-        code = s.code[n], snow = api.is_snow(s.code[n]),
-    }
+    return { speed = s.speed[n], dir = s.dir[n] }
 end
 
--- The weather of any lattice point: asked for, or with a stride found
--- bilinearly from the four asked-for points round it, the wind as a
--- vector so opposite winds cancel instead of averaging their angles.
+-- The wind at any lattice point: asked for, or with a stride found
+-- bilinearly from the four asked-for points round it, as a vector so
+-- opposite winds cancel instead of averaging their angles.
 local function value_at(level, i, j)
     local k = settings.stride
     if k <= 1 or (i % k == 0 and j % k == 0) then return asked_value(level, i, j) end
     local i0, j0 = i // k * k, j // k * k
     local fx, fy = (i - i0) / k, (j - j0) / k
-    local wsum, temp, precip, u, v, wt = 0, 0, 0, 0, 0, 0
-    local best, bw
+    local u, v, wt = 0, 0, 0
     for _, c in ipairs({ { i0, j0, (1 - fx) * (1 - fy) }, { i0 + k, j0, fx * (1 - fy) },
                          { i0, j0 + k, (1 - fx) * fy }, { i0 + k, j0 + k, fx * fy } }) do
         local q, wgt = asked_value(level, c[1], c[2]), c[3]
-        if q and wgt > 0 then
-            wsum = wsum + wgt
-            if q.temp then temp = temp + q.temp * wgt end
-            if q.precip then precip = precip + q.precip * wgt end
-            if q.speed and q.dir then
-                local r = math.rad(q.dir)
-                u, v, wt = u - q.speed * math.sin(r) * wgt, v - q.speed * math.cos(r) * wgt, wt + wgt
-            end
-            if not bw or wgt > bw then best, bw = q, wgt end
+        if q and q.speed and q.dir and wgt > 0 then
+            local r = math.rad(q.dir)
+            u, v, wt = u - q.speed * math.sin(r) * wgt, v - q.speed * math.cos(r) * wgt, wt + wgt
         end
     end
-    if wsum < 0.5 then return nil end
-    local out = { temp = temp / wsum, precip = precip / wsum, code = best.code, snow = best.snow }
-    if wt > 0 then
-        u, v = u / wt, v / wt
-        out.speed = math.sqrt(u * u + v * v)
-        out.dir = math.deg(math.atan(-u, -v)) % 360
-    end
-    return out
+    if wt < 0.5 then return nil end
+    u, v = u / wt, v / wt
+    return { speed = math.sqrt(u * u + v * v), dir = math.deg(math.atan(-u, -v)) % 360 }
 end
 
 -- The wind anywhere, from the four asked-for points round it, as m/s
@@ -253,7 +240,8 @@ local function mark_alt(frame)
 end
 
 local function relayout(frame)
-    layout = lattice.layout(frame, mark_alt(frame), look.DENSITY[settings.look])
+    style = look.style()
+    layout = lattice.layout(frame, mark_alt(frame), look.DENSITY)
     wanted = {}
     if not layout then return end
     layout.alt = mark_alt(frame)
@@ -277,20 +265,13 @@ local function relayout(frame)
             wanted[key] = true
         end
     end
-    for _, p in ipairs(layout.points) do
-        need(p.i, p.j)
-        -- The rain field and the trails reach each point's east and
-        -- north neighbours.
-        if settings.look == "rain" or settings.look == "flow" then
-            need(p.i + 1, p.j); need(p.i, p.j + 1); need(p.i + 1, p.j + 1)
-        end
-    end
+    for _, p in ipairs(layout.points) do need(p.i, p.j) end
     refresh_wanted()
     marks_dirty = true
 end
 
--- The cells the map's names are written in, so the rain field leaves
--- them clear.
+-- The cells the map's names are written in, a cell round each, so the
+-- arrows keep clear of them.
 local function label_cells(frame)
     local cells = {}
     for _, l in ipairs(frame:labels()) do
@@ -298,30 +279,40 @@ local function label_cells(frame)
             cells[l.row * 4096 + c] = true
         end
     end
-    return function(lon, lat)
+    return function(lon, lat, first, width)
         local col, row = frame:project(lon, lat, { alt = layout.alt })
-        return not col or not cells[row * 4096 + col]
+        if not col then return true end
+        for c = col + first, col + first + width - 1 do
+            if cells[row * 4096 + c] then return false end
+        end
+        return true
     end
+end
+
+-- What the map's names are, cheaply: their count and where the first
+-- and last stand.
+local function labels_key(frame)
+    local l = frame:labels()
+    local a, b = l[1], l[#l]
+    return #l .. (a and ("|" .. a.col .. ":" .. a.row) or "") .. (b and ("|" .. b.col .. ":" .. b.row) or "")
 end
 
 local function build_marks(frame)
     marks_dirty = false
     if not layout or not overlay then return end
     local level = layout.level
-    local list = look.marks(settings.look, layout.points, function(p) return value_at(level, p.i, p.j) end, {
-        heading = layout.heading, alt = layout.alt, step = layout.step, lat_step = layout.step / 2,
-        mpc = layout.mpc, lat0 = layout.lat0,
-        lookup = function(i, j) return value_at(level, i, j) end,
-        keep = (settings.look == "rain" or settings.look:match("^glyph")) and label_cells(frame) or nil,
-    })
+    local list = {}
+    if settings.look == "glyph-speed" then
+        labels_seen = labels_key(frame)
+        list = look.marks(layout.points, function(p) return value_at(level, p.i, p.j) end, {
+            heading = layout.heading, alt = layout.alt, mpc = layout.mpc, lat0 = layout.lat0,
+            style = style, keep = label_cells(frame),
+        })
+    end
     if point and w then
         list[#list + 1] = { lon = point.lon, lat = point.lat, alt = layout.alt, glyph = "◎", color = "accent_alt" }
     end
     if marks then marks:set(list) else marks = ttymap.map.add_marks(list) end
-    lines = settings.look == "arrows" and look.arrow_lines(layout.points,
-        function(p) return value_at(level, p.i, p.j) end,
-        { step = layout.step, alt = layout.alt, width = layout.mpc and layout.mpc * 0.5 }) or {}
-    line_opts.alt = layout.alt
 end
 
 ------------------------------------------------------------
@@ -366,7 +357,7 @@ local function draw_legend(frame)
         col = col + fmt.width(when)
     end
     if settings.legend then
-        for _, r in ipairs(look.legend(settings.look)) do
+        for _, r in ipairs(look.legend(style)) do
             frame:text_at(col, row, r[1], r[2])
             col = col + fmt.width(r[1])
         end
@@ -456,6 +447,20 @@ local function cam_key(frame)
         frame:area_width(), frame:area_height())
 end
 
+-- Trails take the map's dots in their colour rather than clear a band
+-- round them; a ttymap without `halo` draws them its own way.
+local trail_opts = { halo = false }
+
+local function draw_trail(frame, pts, color)
+    if trail_opts then
+        local ok, err = pcall(frame.polyline, frame, pts, color, trail_opts)
+        if ok then return end
+        if not tostring(err):find('"halo"', 1, true) then error(err, 0) end
+        trail_opts = nil
+    end
+    frame:polyline(pts, color)
+end
+
 local function on_tick(frame)
     for key, b in pairs(blocks) do
         if b.job then drain_block(key, b) end
@@ -484,29 +489,44 @@ local function on_tick(frame)
         refresh_wanted()
         marks_dirty = true
     end
-    if marks_dirty then build_marks(frame) end
-    for n = 1, #lines do
-        local l = lines[n]
-        frame:polyline(l[1], l[2], line_opts)
+    -- The map's names come and go as tiles load: keep the arrows off them.
+    if settings.look == "glyph-speed" and layout and t - labels_at >= 1 then
+        labels_at = t
+        if labels_key(frame) ~= labels_seen then marks_dirty = true end
     end
+    if marks_dirty then build_marks(frame) end
     if settings.look == "flow" and layout then
         local dt = flow_at and t - flow_at or 0
         flow_at = t
-        local trails = flow.step(flow_state, frame, dt, wind_at)
+        local trails = flow.step(flow_state, frame, dt, wind_at, style)
         for n = 1, #trails do
-            frame:polyline(trails[n][1], trails[n][2])
+            draw_trail(frame, trails[n][1], trails[n][2])
         end
     end
     if frame:show_ui() then draw_legend(frame) end
 end
 
+-- While trails move, ask ttymap for every frame it can paint; a ttymap
+-- without `animate` gives the idle rate instead.
+local animating = false
+
+local function subscribe(animate)
+    if animate then
+        local ok, h = pcall(ttymap.on_tick, on_tick, { animate = true })
+        if ok then return h end
+    end
+    return ttymap.on_tick(on_tick)
+end
+
 ensure_tick = function()
     local need = overlay or point ~= nil
-    if need and not tick then
-        tick = ttymap.on_tick(on_tick)
-    elseif not need and tick then
+    local animate = need and overlay and settings.look == "flow"
+    if tick and (not need or animate ~= animating) then
         tick:remove()
         tick = nil
+    end
+    if need and not tick then
+        tick, animating = subscribe(animate), animate
     end
 end
 
@@ -518,7 +538,7 @@ local function set_overlay(on)
         last_cam, dirty = nil, true
     else
         if marks then marks:remove(); marks = nil end
-        lines = {}
+        flow_state, flow_at = flow.new(), nil
         if credit and not point then credit:remove(); credit = nil end
         wanted, queue, layout = {}, {}, nil
         for _, b in pairs(blocks) do
@@ -540,12 +560,27 @@ local function choose_point()
     open_point(c.lon, c.lat)
 end
 
-local function next_look()
-    local n = 1
-    for i, name in ipairs(look.NAMES) do if name == settings.look then n = i end end
-    settings.look = look.NAMES[n % #look.NAMES + 1]
-    dirty, last_cam = true, nil
-    ttymap.notify("weather: " .. settings.look)
+local function set_look(name)
+    if name == settings.look then return end
+    settings.look = name
+    marks_dirty = true
+    flow_state, flow_at = flow.new(), nil
+    ensure_tick()
+end
+
+-- `W`: the wind as trails, and back to the arrows; on if it was off.
+local function toggle_flow()
+    if overlay and settings.look == "flow" then
+        set_look("glyph-speed")
+    else
+        set_look("flow")
+        set_overlay(true)
+    end
+end
+
+local function known_look(name)
+    for _, n in ipairs(look.NAMES) do if n == name then return true end end
+    return false
 end
 
 local M = {}
@@ -567,9 +602,9 @@ end
 function M.setup(opts)
     settings = options.merge(DEFAULTS, opts)
     at = parse_at(settings.at or nil)
-    local known = false
-    for _, name in ipairs(look.NAMES) do if name == settings.look then known = true end end
-    if not known then error("weather: look must be one of " .. table.concat(look.NAMES, ", "), 2) end
+    if not known_look(settings.look) then
+        error("weather: look must be one of " .. table.concat(look.NAMES, ", "), 2)
+    end
 
     ttymap.register_palette_command({
         id = "weather", label = "Toggle weather",
@@ -580,15 +615,18 @@ function M.setup(opts)
         invoke = choose_point,
     })
     ttymap.register_palette_command({
-        id = "weather_look", label = "Weather: next look",
-        invoke = next_look,
+        id = "weather_flow", label = "Weather: wind animation", key = "W",
+        invoke = toggle_flow,
     })
     ttymap.ctl.handle("weather", {
         doc = "The weather overlay: turn it on or off, pick a look or a point, and read what it asked",
-        params = { on = "boolean?", look = '"arrows"|"numbers"|"rain"|"glyph"|"glyph-speed"|"glyph-fade"|"flow"?',
+        params = { on = "boolean?", look = '"glyph-speed"|"flow"?',
                    stride = "number?", lon = "number?", lat = "number?", close = "boolean?" },
     }, function(p, reply)
-        if p.look then settings.look = p.look; dirty, last_cam = true, nil end
+        if p.look then
+            if not known_look(p.look) then return reply(nil, "look must be one of " .. table.concat(look.NAMES, ", ")) end
+            set_look(p.look)
+        end
         if p.stride then settings.stride = math.max(1, math.floor(p.stride)); dirty, last_cam = true, nil end
         if p.on ~= nil then set_overlay(p.on) end
         if p.lon and p.lat then

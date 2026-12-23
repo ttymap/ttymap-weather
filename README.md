@@ -1,51 +1,81 @@
 # ttymap-weather
 
-The weather over the map for [ttymap](https://github.com/Kohei-Wada/ttymap):
-wind, temperature and rain on a sparse lattice of points over what the map
-shows, flat or in 3D, and a window with the weather at one point and the
-next twelve hours. The data comes from [Open-Meteo](https://open-meteo.com/).
+The wind over the map for [ttymap](https://github.com/Kohei-Wada/ttymap), flat
+or in 3D: as arrows with the speed in m/s, or as trails that drift with it.
+The data comes from [Open-Meteo](https://open-meteo.com/).
 
-Open the palette with `:` and run **Toggle weather**. It is off until you
-do, and while off it asks nothing and costs nothing per frame.
+Open the palette with `:` and run **Toggle weather**. It is off until you do,
+and while off it asks nothing and costs nothing per frame.
 
-| Command | What it does |
-| --- | --- |
-| **Toggle weather** | the lattice on or off |
-| **Weather: next look** | arrows → numbers → rain |
-| **Weather at the point (mouse, else center)** | a window for the point under the mouse |
+| Command | Key | What it does |
+| --- | --- | --- |
+| **Toggle weather** | | the wind on or off |
+| **Weather: wind animation** | `W` | trails ↔ arrows; turns the wind on if it is off |
+| **Weather at the point (mouse, else center)** | | a window with the weather at one point and the next twelve hours |
 
-The commands have ids (`weather`, `weather_look`, `weather_point`) and no
-keys: bind them with `ttymap.keymap.set("weather", "W")`.
+The commands have ids (`weather`, `weather_flow`, `weather_point`); bind
+another key with `ttymap.keymap.set("weather", "<key>")`.
+
+## Looks
+
+- `glyph-speed`: an arrow and the speed at each point, coloured by the speed.
+  The arrows keep clear of the map's names.
+- `flow`: short trails that move the way the wind blows, redder where it is
+  stronger, painted every frame while they show. Air under 3 m/s draws
+  nothing, so the map stays readable.
+
+On a ttymap without `on_tick`'s `animate` option the trails move at the map's
+overlay rate, and without `halo = false` they draw with the dark band of an
+ordinary line; nothing else changes.
+
+Both follow `ttymap.opt.render.style`, with deeper colours for `"bright"`.
 
 ## Options
 
 ```lua
 require("ttymap.pack").setup({
-    { "ttymap/ttymap-weather", opts = { look = "numbers" } },
+    { "ttymap/ttymap-weather", opts = { look = "flow" } },
 })
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `look` | `"arrows"` | `"arrows"` (wind as arrows coloured by speed), `"numbers"` (temperatures and the hour's rain), `"rain"` (rain as shaded areas) |
+| `look` | `"glyph-speed"` | `"glyph-speed"` or `"flow"` |
+| `stride` | `4` | ask for every n-th point of the lattice each way and interpolate the rest |
 | `at` | `false` | a past time to show, such as `"2024-08-16T09:00Z"`, from Open-Meteo's historical forecasts |
 | `endpoint` | `false` | another Open-Meteo compatible URL |
 | `settle_secs` | `0.7` | how long the map stays still before it asks |
 | `legend` | `true` | the scale above the attribution line |
 
-## Requests
+## What is sent
 
-Open-Meteo counts each location of a request as one call. The lattice is
-fixed in degrees and asked for in blocks of 3 x 3 points, only once the map
-has been still, and each answer is kept on disk for an hour, the models'
-update interval, so a small pan or the next start asks nothing new. A point
-is sent rounded to 0.05° (about 5 km).
+Each request goes to `api.open-meteo.com` (with `at`,
+`historical-forecast-api.open-meteo.com`) with ttymap's User-Agent and:
+
+- the latitudes and longitudes of lattice points, a fixed grid in degrees
+  over what the map shows;
+- for **Weather at the point**, that one point rounded to 0.05° (about 5 km);
+- the variables and the hours asked for.
+
+Nothing else: no key, no account, no name, no location of yours.
+
+## Limits
+
+Open-Meteo counts each location of a request as one call. The plugin asks only
+once the map has been still, in blocks of points, and keeps each answer on
+disk for an hour, the models' update interval (answers about the past for 30
+days), so a small pan or the next start asks nothing new.
 
 Open-Meteo's free API is for non-commercial use, at most 600 calls a minute,
-5,000 an hour and 10,000 a day from one address
-([terms](https://open-meteo.com/en/terms)). Its data is
-[CC BY 4.0](https://open-meteo.com/en/licence); the plugin credits it on the
-attribution line while it shows any.
+5,000 an hour and 10,000 a day, applied by address and by application
+([terms](https://open-meteo.com/en/terms)). If it refuses, the plugin says so
+and tries again a minute later.
+
+## Attribution
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), under
+[CC BY 4.0](https://open-meteo.com/en/licence). While it shows any, the plugin
+puts "Weather: Open-Meteo.com (CC BY 4.0)" on ttymap's attribution line.
 
 ## Tests
 
