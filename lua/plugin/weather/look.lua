@@ -62,11 +62,15 @@ local function numbers(points, values, heading, alt, lat_step)
                 glyph = v.dir and M.arrow(v.dir, heading, false) or "·",
                 color = v.speed and M.color(M.WIND, v.speed) or "muted",
             }
+            local rains = v.precip and v.precip >= 0.1
+            -- In 3D a line below falls on the same row far off: one label.
+            local joined = rains and alt and alt > 0
             out[#out + 1] = {
                 lon = p.lon, lat = p.lat, alt = alt,
-                label = temp_text(v.temp), color = M.color(M.TEMP, v.temp),
+                label = temp_text(v.temp) .. (joined and (" " .. rain_text(v.precip)) or ""),
+                color = M.color(M.TEMP, v.temp),
             }
-            if v.precip and v.precip >= 0.1 then
+            if rains and not joined then
                 out[#out + 1] = {
                     lon = p.lon, lat = p.lat - lat_step * 0.18, alt = alt,
                     label = rain_text(v.precip),
