@@ -143,7 +143,8 @@ local DEG_M = 2 * math.pi * 6378137 / 360
 
 --- Wind arrows as lines on the ground, for the "arrows" look: each
 --- { points, color }, its length growing with the speed up to `step`
---- degrees, its head two barbs. Lines turn and tilt with the map.
+--- degrees, its head two barbs, each line doubled `opts.width` metres
+--- aside. Lines turn and tilt with the map.
 function M.arrow_lines(points, values, opts)
     local out = {}
     local step, alt = opts.step, opts.alt
@@ -161,10 +162,14 @@ function M.arrow_lines(points, values, opts)
                 return { p.lon + e * kx, p.lat + n * ky, alt }
             end
             local color = M.color(M.WIND, v.speed)
-            local head = at(len / 2, 0)
             local barb = math.min(len * 0.3, full * 0.18)
-            out[#out + 1] = { { at(-len / 2, 0), head }, color }
-            out[#out + 1] = { { at(len / 2 - barb, barb * 0.6), head, at(len / 2 - barb, -barb * 0.6) }, color }
+            -- Drawn twice, a dot apart, so it holds its own over a busy map.
+            for _, off in ipairs(opts.width and { 0, opts.width } or { 0 }) do
+                local head = at(len / 2, off)
+                out[#out + 1] = { { at(-len / 2, off), head }, color }
+                out[#out + 1] = { { at(len / 2 - barb, barb * 0.6 + off), head,
+                                    at(len / 2 - barb, -barb * 0.6 + off) }, color }
+            end
             if alt and alt > 0 then
                 -- A stem from the ground, so the arrow stands over its place.
                 out[#out + 1] = { { { p.lon, p.lat, 0 }, { p.lon, p.lat, alt } }, "muted" }

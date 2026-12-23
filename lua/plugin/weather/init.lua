@@ -198,6 +198,7 @@ local function relayout(frame)
     if not layout then return end
     layout.alt = mark_alt(frame)
     layout.heading = frame:camera().heading
+    layout.mpc = frame:meters_per_cell()
     local step = layout.step
     for _, p in ipairs(layout.points) do
         local bi, bj, key = lattice.block_of(layout.level, p.i, p.j)
@@ -255,7 +256,8 @@ local function build_marks(frame)
     end
     if marks then marks:set(list) else marks = ttymap.map.add_marks(list) end
     lines = settings.look == "arrows" and look.arrow_lines(layout.points,
-        function(p) return value_at(level, p.i, p.j) end, { step = layout.step, alt = layout.alt }) or {}
+        function(p) return value_at(level, p.i, p.j) end,
+        { step = layout.step, alt = layout.alt, width = layout.mpc and layout.mpc * 0.5 }) or {}
     line_opts.alt = layout.alt
 end
 
