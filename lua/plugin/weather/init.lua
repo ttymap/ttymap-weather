@@ -12,13 +12,15 @@ local api = require("plugin.weather.api")
 local lattice = require("plugin.weather.lattice")
 local look = require("plugin.weather.look")
 local panel = require("plugin.weather.panel")
+local flow = require("plugin.weather.flow")
 local options = require("ttymap.options")
 local attribution = require("ttymap.attribution")
 local fmt = require("ttymap.fmt")
 local window = require("ttymap.window")
 
 local DEFAULTS = {
-    look = "arrows",      -- "arrows" | "numbers" | "rain"
+    look = "arrows",      -- "arrows" | "numbers" | "rain" | "glyph" | "glyph-speed"
+    stride = 1,           -- ask for every n-th lattice point each way, interpolate the rest
     at = false,           -- a past time to show, "2024-08-16T09:00Z"; false = now
     endpoint = false,     -- another Open-Meteo compatible URL
     settle_secs = 0.7,    -- how long the map stays still before it asks
@@ -72,8 +74,8 @@ local function parse_at(s)
     return t + (t - os.time(utc))
 end
 
--- The weather of a lattice point at the time shown, or nil.
-local function value_at(level, i, j)
+-- The weather of an asked-for lattice point at the time shown, or nil.
+local function asked_value(level, i, j)
     local s = values[lattice.key(level, i, j)]
     if not s then return nil end
     local n = api.hour_index(s, now_t())
@@ -82,6 +84,64 @@ local function value_at(level, i, j)
         code = s.code[n], snow = api.is_snow(s.code[n]),
     }
 end
+
+-- The weather of any lattice point: asked for, or with a stride found
+-- bilinearly from the four asked-for points round it, the wind as a
+-- vector so opposite winds cancel instead of averaging their angles.
+local function value_at(level, i, j)
+    local k = settings.stride
+    if k <= 1 or (i % k == 0 and j % k == 0) then return asked_value(level, i, j) end
+    local i0, j0 = i // k * k, j // k * k
+    local fx, fy = (i - i0) / k, (j - j0) / k
+    local wsum, temp, precip, u, v, wt = 0, 0, 0, 0, 0, 0
+    local best, bw
+    for _, c in ipairs({ { i0, j0, (1 - fx) * (1 - fy) }, { i0 + k, j0, fx * (1 - fy) },
+                         { i0, j0 + k, (1 - fx) * fy }, { i0 + k, j0 + k, fx * fy } }) do
+        local q, wgt = asked_value(level, c[1], c[2]), c[3]
+        if q and wgt > 0 then
+            wsum = wsum + wgt
+            if q.temp then temp = temp + q.temp * wgt end
+            if q.precip then precip = precip + q.precip * wgt end
+            if q.speed and q.dir then
+                local r = math.rad(q.dir)
+                u, v, wt = u - q.speed * math.sin(r) * wgt, v - q.speed * math.cos(r) * wgt, wt + wgt
+            end
+            if not bw or wgt > bw then best, bw = q, wgt end
+        end
+    end
+    if wsum < 0.5 then return nil end
+    local out = { temp = temp / wsum, precip = precip / wsum, code = best.code, snow = best.snow }
+    if wt > 0 then
+        u, v = u / wt, v / wt
+        out.speed = math.sqrt(u * u + v * v)
+        out.dir = math.deg(math.atan(-u, -v)) % 360
+    end
+    return out
+end
+
+-- The wind anywhere, from the four asked-for points round it, as m/s
+-- toward east and north; nil without data.
+local function wind_at(lon, lat)
+    if not layout then return nil end
+    local k = settings.stride
+    local fi, fj = lon / layout.step / k, lat / (layout.step / 2) / k
+    local si, sj = math.floor(fi), math.floor(fj)
+    local fx, fy = fi - si, fj - sj
+    local e, n, wsum = 0, 0, 0
+    for _, c in ipairs({ { 0, 0, (1 - fx) * (1 - fy) }, { 1, 0, fx * (1 - fy) },
+                         { 0, 1, (1 - fx) * fy }, { 1, 1, fx * fy } }) do
+        local q = asked_value(layout.level, (si + c[1]) * k, (sj + c[2]) * k)
+        if q and q.speed and q.dir then
+            local r = math.rad(q.dir)
+            e, n, wsum = e - q.speed * math.sin(r) * c[3], n - q.speed * math.cos(r) * c[3], wsum + c[3]
+        end
+    end
+    if wsum < 0.5 then return nil end
+    return e / wsum, n / wsum
+end
+
+local flow_state = flow.new()
+local flow_at = nil
 
 ------------------------------------------------------------
 -- Requests
@@ -193,34 +253,36 @@ local function mark_alt(frame)
 end
 
 local function relayout(frame)
-    layout = lattice.layout(frame, mark_alt(frame))
+    layout = lattice.layout(frame, mark_alt(frame), look.DENSITY[settings.look])
     wanted = {}
     if not layout then return end
     layout.alt = mark_alt(frame)
     layout.heading = frame:camera().heading
     layout.mpc = frame:meters_per_cell()
-    local step = layout.step
-    for _, p in ipairs(layout.points) do
-        local bi, bj, key = lattice.block_of(layout.level, p.i, p.j)
-        if not blocks[key] then
-            local pts = lattice.block_points(step, bi, bj)
-            blocks[key] = { url = api.lattice_url(pts, at, settings.endpoint or nil),
-                            points = pts, level = layout.level }
-        end
-        wanted[key] = true
-    end
-    -- The rain field reaches each point's east and north neighbours.
-    if settings.look == "rain" then
-        for _, p in ipairs(layout.points) do
-            for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { 1, 1 } }) do
-                local bi, bj, key = lattice.block_of(layout.level, p.i + d[1], p.j + d[2])
-                if not blocks[key] then
-                    local pts = lattice.block_points(step, bi, bj)
-                    blocks[key] = { url = api.lattice_url(pts, at, settings.endpoint or nil),
-                                    points = pts, level = layout.level }
-                end
-                wanted[key] = true
+    layout.lat0 = frame:camera().lat
+    local step, k = layout.step, settings.stride
+    -- The blocks holding a point, or with a stride the four asked-for
+    -- points round it.
+    local function need(i, j)
+        local i0, j0 = i // k * k, j // k * k
+        local corners = k > 1 and { { i0, j0 }, { i0 + k, j0 }, { i0, j0 + k }, { i0 + k, j0 + k } }
+            or { { i, j } }
+        for _, c in ipairs(corners) do
+            local bi, bj, key = lattice.block_of(layout.level, c[1], c[2], k)
+            if not blocks[key] then
+                local pts = lattice.block_points(step, bi, bj, k)
+                blocks[key] = { url = api.lattice_url(pts, at, settings.endpoint or nil),
+                                points = pts, level = layout.level }
             end
+            wanted[key] = true
+        end
+    end
+    for _, p in ipairs(layout.points) do
+        need(p.i, p.j)
+        -- The rain field and the trails reach each point's east and
+        -- north neighbours.
+        if settings.look == "rain" or settings.look == "flow" then
+            need(p.i + 1, p.j); need(p.i, p.j + 1); need(p.i + 1, p.j + 1)
         end
     end
     refresh_wanted()
@@ -248,8 +310,9 @@ local function build_marks(frame)
     local level = layout.level
     local list = look.marks(settings.look, layout.points, function(p) return value_at(level, p.i, p.j) end, {
         heading = layout.heading, alt = layout.alt, step = layout.step, lat_step = layout.step / 2,
+        mpc = layout.mpc, lat0 = layout.lat0,
         lookup = function(i, j) return value_at(level, i, j) end,
-        keep = settings.look == "rain" and label_cells(frame) or nil,
+        keep = (settings.look == "rain" or settings.look:match("^glyph")) and label_cells(frame) or nil,
     })
     if point and w then
         list[#list + 1] = { lon = point.lon, lat = point.lat, alt = layout.alt, glyph = "◎", color = "accent_alt" }
@@ -426,6 +489,14 @@ local function on_tick(frame)
         local l = lines[n]
         frame:polyline(l[1], l[2], line_opts)
     end
+    if settings.look == "flow" and layout then
+        local dt = flow_at and t - flow_at or 0
+        flow_at = t
+        local trails = flow.step(flow_state, frame, dt, wind_at)
+        for n = 1, #trails do
+            frame:polyline(trails[n][1], trails[n][2])
+        end
+    end
     if frame:show_ui() then draw_legend(frame) end
 end
 
@@ -514,10 +585,11 @@ function M.setup(opts)
     })
     ttymap.ctl.handle("weather", {
         doc = "The weather overlay: turn it on or off, pick a look or a point, and read what it asked",
-        params = { on = "boolean?", look = '"arrows"|"numbers"|"rain"?', lon = "number?", lat = "number?",
-                   close = "boolean?" },
+        params = { on = "boolean?", look = '"arrows"|"numbers"|"rain"|"glyph"|"glyph-speed"|"glyph-fade"|"flow"?',
+                   stride = "number?", lon = "number?", lat = "number?", close = "boolean?" },
     }, function(p, reply)
         if p.look then settings.look = p.look; dirty, last_cam = true, nil end
+        if p.stride then settings.stride = math.max(1, math.floor(p.stride)); dirty, last_cam = true, nil end
         if p.on ~= nil then set_overlay(p.on) end
         if p.lon and p.lat then
             credit = credit or attribution.add(CREDIT)

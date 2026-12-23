@@ -6,10 +6,39 @@
 
 local M = {}
 
-M.NAMES = { "arrows", "numbers", "rain" }
+M.NAMES = { "arrows", "numbers", "rain", "glyph", "glyph-speed", "glyph-fade", "flow" }
 
 local ARROWS = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" }
 local STRONG = { "⇑", "⇗", "⇒", "⇘", "⇓", "⇙", "⇐", "⇖" }
+
+-- How the "glyph" looks draw: which arrows, and whether a space each
+-- side clears the map round them.
+M.GLYPH = { set = "plain", boxed = true, pad = 1, rows = 0 }
+local SETS = { plain = ARROWS, double = STRONG }
+
+-- Points per look: one character each can stand closer than a number.
+M.DENSITY = {
+    glyph = { cols = 11, min_dc = 7, min_dr = 3 },
+    ["glyph-speed"] = { cols = 14, min_dc = 9, min_dr = 3 },
+    ["glyph-fade"] = { cols = 11, min_dc = 7, min_dr = 3 },
+}
+
+-- "glyph-fade": one quiet colour whose contrast with the map rises with
+-- the wind, nothing in a calm. The map's dark ground and light text.
+M.FADE = { bg = "#141a2a", fg = "#f4f6fa", calm = 1.4, full = 22, min = 0.25 }
+
+function M.fade_color(speed)
+    local f = M.FADE
+    if speed < f.calm then return nil end
+    local t = math.min(1, (speed - f.calm) / (f.full - f.calm)) ^ 0.8
+    local level = f.min + (1 - f.min) * t
+    local out = "#"
+    for _, n in ipairs({ 2, 4, 6 }) do
+        local a, b = tonumber(f.bg:sub(n, n + 1), 16), tonumber(f.fg:sub(n, n + 1), 16)
+        out = out .. ("%02x"):format(math.floor(a + (b - a) * level + 0.5))
+    end
+    return out
+end
 
 -- Wind in m/s: calm grey-blue to violent magenta.
 M.WIND = {
@@ -41,6 +70,55 @@ function M.arrow(from, heading, strong)
     local to = (from + 180 - (heading or 0)) % 360
     local n = math.floor(to / 45 + 0.5) % 8 + 1
     return (strong and STRONG or ARROWS)[n]
+end
+
+local function fmtw(s) return utf8.len(s) or #s end
+
+-- One arrow per point, coloured by speed; with `speed`, the speed in
+-- m/s beside it.
+local function glyphs(points, values, heading, alt, speed, fade, mpc, lat0, keep)
+    local out = {}
+    -- On the flat map a label clears the cells it covers: a box of
+    -- spaces `pad` cells round the arrow, the arrow on its point.
+    local flat = mpc and not (alt and alt > 0)
+    local pad = flat and M.GLYPH.pad or 0
+    local DEGM = 2 * math.pi * 6378137 / 360
+    local set = SETS[M.GLYPH.set] or ARROWS
+    for _, p in ipairs(points) do
+        local v = values(p)
+        if v and v.speed and v.dir and (not keep or keep(p.lon, p.lat)) then
+            local to = (v.dir + 180 - (heading or 0)) % 360
+            local a = set[math.floor(to / 45 + 0.5) % 8 + 1]
+            local text = speed and (a .. math.floor(v.speed + 0.5)) or a
+            local color = fade and M.fade_color(v.speed) or M.color(M.WIND, v.speed)
+            if not color then
+                -- calm: nothing
+            elseif M.GLYPH.boxed and not fade then
+                -- A label starts one cell right of its point: shift it back.
+                -- Web Mercator: a cell spans the same longitude everywhere,
+                -- and a row that times the cosine of latitude, twice over.
+                local cell = mpc / (DEGM * math.max(math.cos(math.rad(lat0 or p.lat)), 0.05))
+                local dlon = (pad + 1) * cell
+                local sp = (" "):rep(pad)
+                local line = sp .. text .. sp
+                out[#out + 1] = { lon = p.lon - (flat and dlon or 0), lat = p.lat, alt = alt, label = line, color = color }
+                for r = 1, flat and M.GLYPH.rows or 0 do
+                    -- A cell is about twice as tall as it is wide.
+                    for _, sgn in ipairs({ 1, -1 }) do
+                        out[#out + 1] = { lon = p.lon - dlon, lat = p.lat + sgn * r * 2 * cell * math.cos(math.rad(p.lat)),
+                                          label = (" "):rep(#line == 0 and 1 or fmtw(line)), color = color }
+                    end
+                end
+            else
+                out[#out + 1] = { lon = p.lon, lat = p.lat, alt = alt, glyph = a, color = color }
+                if speed then
+                    out[#out + 1] = { lon = p.lon, lat = p.lat, alt = alt,
+                                      label = tostring(math.floor(v.speed + 0.5)), color = color }
+                end
+            end
+        end
+    end
+    return out
 end
 
 local function temp_text(t) return ("%d°"):format(math.floor(t + 0.5)) end
@@ -193,6 +271,8 @@ end
 function M.marks(look, points, values, opts)
     if look == "numbers" then
         return numbers(points, values, opts.heading, opts.alt, opts.lat_step)
+    elseif look == "glyph" or look == "glyph-speed" or look == "glyph-fade" then
+        return glyphs(points, values, opts.heading, opts.alt, look == "glyph-speed", look == "glyph-fade", opts.mpc, opts.lat0, opts.keep)
     elseif look == "rain" then
         return rain(points, values, opts.heading, opts.alt, opts.lat_step, opts.step, opts.lookup, opts.keep)
     end
@@ -212,6 +292,11 @@ function M.legend(look)
         scale("°C", M.TEMP, function(v) return tostring(v) end)
         runs[#runs + 1] = { "  ", "muted" }
         scale("mm/h", M.RAIN, function(v) return tostring(v) end)
+    elseif look == "glyph-fade" then
+        runs[#runs + 1] = { "wind m/s", "muted" }
+        for _, v in ipairs({ 2, 6, 10, 15, 22 }) do
+            runs[#runs + 1] = { (" ■%d"):format(v), M.fade_color(v) }
+        end
     elseif look == "rain" then
         runs[#runs + 1] = { "mm/h", "muted" }
         for _, d in ipairs(DOTS) do

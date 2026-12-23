@@ -24,13 +24,14 @@ M.MAX_CANDIDATES = 6000
 -- How far 3D shows points, in screen widths of ground at the pivot.
 M.REACH = 0.9
 
---- The lattice step for a frame: longitude degrees, from STEPS.
-function M.step_for(meters_per_cell, lat)
+--- The lattice step for a frame: longitude degrees, from STEPS, nearest
+--- `cols` (default COLS) columns apart.
+function M.step_for(meters_per_cell, lat, cols)
     local deg_per_col = meters_per_cell / (DEG * math.max(math.cos(math.rad(lat)), 0.05))
-    -- The step nearest COLS columns, on a log scale.
+    -- The step nearest `cols` columns, on a log scale.
     local best, bd = M.STEPS[#M.STEPS], math.huge
     for _, s in ipairs(M.STEPS) do
-        local d = math.abs(math.log(s / deg_per_col / M.COLS))
+        local d = math.abs(math.log(s / deg_per_col / (cols or M.COLS)))
         if d < bd then best, bd = s, d end
     end
     return best
@@ -46,19 +47,23 @@ function M.point(step, i, j)
     return lon, j * step / 2
 end
 
---- The block a lattice point is in, and its key.
-function M.block_of(level, i, j)
-    local bi, bj = i // M.BLOCK, j // M.BLOCK
-    return bi, bj, "b" .. key(level, bi, bj)
+--- The block a lattice point is in, and its key. With `stride` k only
+--- every k-th point each way is asked for, and a block holds BLOCK x
+--- BLOCK of those; i and j must then be multiples of k.
+function M.block_of(level, i, j, stride)
+    local k = stride or 1
+    local bi, bj = (i // k) // M.BLOCK, (j // k) // M.BLOCK
+    return bi, bj, "b" .. key(level, bi, bj) .. (k > 1 and (":" .. k) or "")
 end
 
 --- Every lattice point of a block: { i, j, lon, lat }, latitudes kept
 --- inside -89.9..89.9.
-function M.block_points(step, bi, bj)
+function M.block_points(step, bi, bj, stride)
+    local k = stride or 1
     local out = {}
     for dj = 0, M.BLOCK - 1 do
         for di = 0, M.BLOCK - 1 do
-            local i, j = bi * M.BLOCK + di, bj * M.BLOCK + dj
+            local i, j = (bi * M.BLOCK + di) * k, (bj * M.BLOCK + dj) * k
             local lon, lat = M.point(step, i, j)
             if lat > -89.9 and lat < 89.9 then
                 out[#out + 1] = { i = i, j = j, lon = lon, lat = lat }
@@ -93,12 +98,14 @@ end
 
 --- The points to show in `frame`: a list of { i, j, lon, lat, col, row },
 --- plus the step and its level (the step's index in STEPS). `alt` is
---- the height the marks stand at in 3D.
-function M.layout(frame, alt)
+--- the height the marks stand at in 3D. `density`, if given, is
+--- { cols, min_dc, min_dr } in place of COLS, MIN_DC and MIN_DR.
+function M.layout(frame, alt, density)
     local cam = frame:camera()
     local mpc = frame:meters_per_cell()
     if not mpc then return nil end
-    local step = M.step_for(mpc, cam.lat)
+    density = density or {}
+    local step = M.step_for(mpc, cam.lat, density.cols)
     local level
     for n, s in ipairs(M.STEPS) do if s == step then level = n end end
     local lo_lon, hi_lon, lo_lat, hi_lat = ground_box(frame)
@@ -146,7 +153,7 @@ function M.layout(frame, alt)
         return a.col < b.col
     end)
     local kept, grid = {}, {}
-    local gw, gh = M.MIN_DC, M.MIN_DR
+    local gw, gh = density.min_dc or M.MIN_DC, density.min_dr or M.MIN_DR
     for _, c in ipairs(cands) do
         local gx, gy = c.col // gw, c.row // gh
         local clear = true
