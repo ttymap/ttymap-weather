@@ -115,11 +115,20 @@ end
 
 local function store(b, body)
     local list, err = api.parse(body)
-    if not list then return err end
+    if not list then return nil, err end
     for n, p in ipairs(b.points) do
         if list[n] then values[lattice.key(b.level, p.i, p.j)] = list[n] end
     end
     marks_dirty = true
+    return list
+end
+
+-- A copy from disk does not say how old it is; its first hour, asked
+-- for as the hour before the one then current, does.
+local function asked_at(list)
+    local first = list and list[1] and list[1].time[1]
+    if at or not first then return os.time() end
+    return math.min(os.time(), first + 3600)
 end
 
 local function drain_block(key, b)
@@ -130,8 +139,8 @@ local function drain_block(key, b)
     if b.phase == "cache" then
         if body then
             stats.cache_hits = stats.cache_hits + 1
-            b.fetched_at, b.err, b.stale_age = os.time(), nil, nil
-            store(b, body)
+            b.err, b.stale_age = nil, nil
+            b.fetched_at = asked_at((store(b, body)))
         else
             -- Not on disk, or older than the data's hour: ask the network.
             b.phase = "net"
@@ -143,7 +152,7 @@ local function drain_block(key, b)
         return
     end
     if body then
-        local perr = store(b, body)
+        local _, perr = store(b, body)
         b.err = perr
         if stale then
             stats.failures = stats.failures + 1
@@ -354,7 +363,7 @@ end
 local function open_point(lon, lat)
     lon, lat = api.snap(lon, lat)
     if point and point.job then point.job:cancel() end
-    point = { lon = lon, lat = lat, want_name = true }
+    point = { lon = lon, lat = lat, at = at, want_name = true }
     point_fetch("cache")
     if not w then
         w = ttymap.window.open({

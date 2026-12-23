@@ -14,6 +14,11 @@ local function bar(r)
     return BARS[math.max(1, n)]
 end
 
+-- Window lines take style names, not colors: strong wind and rain stand
+-- out, the rest is body text.
+local function wind_style(s) return s and s >= 15 and "accent_alt" or "body" end
+local function rain_style(r) return r and r >= 0.1 and "link" or "muted" end
+
 local function fmt_temp(t) return t and ("%3d°"):format(math.floor(t + 0.5)) or "   ?" end
 
 local function fmt_wind(s, d)
@@ -47,20 +52,20 @@ function M.lines(p)
     line({ text = "" })
     line({ text = os.date(p.at and "%Y-%m-%d %H:%M" or "Now %H:%M", s.time[i]) .. "  ", style = "muted" },
          { text = api.describe(code), style = "body" })
-    line({ text = fmt_temp(temp), style = temp and look.color(look.TEMP, temp) or "body" },
-         { text = "  " .. fmt_wind(speed, dir), style = speed and look.color(look.WIND, speed) or "body" },
-         { text = "  " .. fmt_rain(rain), style = rain and rain >= 0.1 and look.color(look.RAIN, rain) or "muted" })
+    line({ text = fmt_temp(temp), style = "body" },
+         { text = "  " .. fmt_wind(speed, dir), style = wind_style(speed) },
+         { text = "  " .. fmt_rain(rain), style = rain_style(rain) })
     line({ text = "" })
     line({ text = "        °C    rain  prob  wind", style = "muted" })
     for n = i + 1, #s.time do
         local r = s.precip[n]
         local prob = s.prob[n]
         line({ text = os.date("%H:%M", s.time[n]) .. " ", style = "muted" },
-             { text = fmt_temp(s.temp[n]), style = s.temp[n] and look.color(look.TEMP, s.temp[n]) or "body" },
-             { text = " " .. fmt_rain(r), style = r and r >= 0.1 and look.color(look.RAIN, r) or "muted" },
-             { text = bar(r), style = r and r >= 0.1 and look.color(look.RAIN, r) or "muted" },
+             { text = fmt_temp(s.temp[n]), style = "body" },
+             { text = " " .. fmt_rain(r), style = rain_style(r) },
+             { text = bar(r), style = rain_style(r) },
              { text = prob and ("%4d%%"):format(prob) or "    ?", style = "muted" },
-             { text = "  " .. fmt_wind(s.speed[n], s.dir[n]), style = s.speed[n] and look.color(look.WIND, s.speed[n]) or "body" })
+             { text = "  " .. fmt_wind(s.speed[n], s.dir[n]), style = wind_style(s.speed[n]) })
     end
     if p.status then line({ text = p.status, style = "muted" }) end
     return lines
