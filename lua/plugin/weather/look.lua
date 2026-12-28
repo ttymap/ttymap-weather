@@ -18,12 +18,22 @@ M.DENSITY = { cols = 14, min_dc = 9, min_dr = 3 }
 -- dark map, deeper ones on the bright map's white.
 M.WIND = {
     dark = {
-        { 0, "#b4c2d6" }, { 3, "#5fd6c4" }, { 6, "#8fd05a" }, { 10, "#e8cf4a" },
-        { 15, "#f2903c" }, { 20, "#e8473e" }, { 28, "#d45be8" },
+        { 0, "#b4c2d6" },
+        { 3, "#5fd6c4" },
+        { 6, "#8fd05a" },
+        { 10, "#e8cf4a" },
+        { 15, "#f2903c" },
+        { 20, "#e8473e" },
+        { 28, "#d45be8" },
     },
     bright = {
-        { 0, "#5c6b80" }, { 3, "#0d8f83" }, { 6, "#3f8a1c" }, { 10, "#a87c00" },
-        { 15, "#cc5a00" }, { 20, "#cc1f1f" }, { 28, "#9c1fb0" },
+        { 0, "#5c6b80" },
+        { 3, "#0d8f83" },
+        { 6, "#3f8a1c" },
+        { 10, "#a87c00" },
+        { 15, "#cc5a00" },
+        { 20, "#cc1f1f" },
+        { 28, "#9c1fb0" },
     },
 }
 -- The map's own ground, for the trails' faded tails.

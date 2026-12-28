@@ -32,7 +32,9 @@ function M.step_for(meters_per_cell, lat, cols)
     local best, bd = M.STEPS[#M.STEPS], math.huge
     for _, s in ipairs(M.STEPS) do
         local d = math.abs(math.log(s / deg_per_col / (cols or M.COLS)))
-        if d < bd then best, bd = s, d end
+        if d < bd then
+            best, bd = s, d
+        end
     end
     return best
 end
@@ -65,9 +67,7 @@ function M.block_points(step, bi, bj, stride)
         for di = 0, M.BLOCK - 1 do
             local i, j = (bi * M.BLOCK + di) * k, (bj * M.BLOCK + dj) * k
             local lon, lat = M.point(step, i, j)
-            if lat > -89.9 and lat < 89.9 then
-                out[#out + 1] = { i = i, j = j, lon = lon, lat = lat }
-            end
+            if lat > -89.9 and lat < 89.9 then out[#out + 1] = { i = i, j = j, lon = lon, lat = lat } end
         end
     end
     return out
@@ -107,7 +107,9 @@ function M.layout(frame, alt, density)
     density = density or {}
     local step = M.step_for(mpc, cam.lat, density.cols)
     local level
-    for n, s in ipairs(M.STEPS) do if s == step then level = n end end
+    for n, s in ipairs(M.STEPS) do
+        if s == step then level = n end
+    end
     local lo_lon, hi_lon, lo_lat, hi_lat = ground_box(frame)
     if not lo_lon then return nil end
     local lat_step = step / 2
@@ -140,7 +142,9 @@ function M.layout(frame, alt, density)
                 near = dx * dx + dy * dy <= reach * reach
             end
             local col, row
-            if near then col, row = frame:project(lon, lat, opts) end
+            if near then
+                col, row = frame:project(lon, lat, opts)
+            end
             if col and col >= 1 and col < w - 4 and row >= 1 and row < h - 2 then
                 cands[#cands + 1] = { i = i, j = j, lon = lon, lat = lat, col = col, row = row }
             end
@@ -160,9 +164,7 @@ function M.layout(frame, alt, density)
         for y = gy - 1, gy + 1 do
             for x = gx - 1, gx + 1 do
                 for _, o in ipairs(grid[y * 100000 + x] or {}) do
-                    if math.abs(o.col - c.col) < gw and math.abs(o.row - c.row) < gh then
-                        clear = false
-                    end
+                    if math.abs(o.col - c.col) < gw and math.abs(o.row - c.row) < gh then clear = false end
                 end
             end
         end
