@@ -71,7 +71,7 @@ local function parse_at(s)
     if not y then error("weather: at must look like 2024-08-16T09:00Z", 3) end
     -- os.time reads local time: take the zone's offset back out.
     local t = os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = 0 })
-    local utc = os.date("!*t", t)
+    local utc = os.date("!*t", t) --[[@as osdate]]
     utc.isdst = false
     return t + (t - os.time(utc))
 end
@@ -284,7 +284,7 @@ end
 
 -- The cells the map's names are written in, a cell round each, so the
 -- arrows keep clear of them.
-local function label_cells(frame)
+local function label_cells(frame, alt)
     local cells = {}
     for _, l in ipairs(frame:labels()) do
         for c = l.col - 1, l.col + fmt.width(l.text) do
@@ -292,7 +292,7 @@ local function label_cells(frame)
         end
     end
     return function(lon, lat, first, width)
-        local col, row = frame:project(lon, lat, { alt = layout.alt })
+        local col, row = frame:project(lon, lat, { alt = alt })
         if not col then return true end
         for c = col + first, col + first + width - 1 do
             if cells[row * 4096 + c] then return false end
@@ -322,7 +322,7 @@ local function build_marks(frame)
             mpc = layout.mpc,
             lat0 = layout.lat0,
             style = style,
-            keep = label_cells(frame),
+            keep = label_cells(frame, layout.alt),
         })
     end
     if point and w then
@@ -395,15 +395,15 @@ end
 
 local function point_lines() return panel.lines(point) end
 
-local function point_fetch(phase)
-    local url = api.point_url(point.lon, point.lat, 13, at, settings.endpoint or nil)
-    point.phase = phase
+local function point_fetch(p, phase)
+    local url = api.point_url(p.lon, p.lat, 13, at, settings.endpoint or nil)
+    p.phase = phase
     if phase == "net" then
         stats.requests = stats.requests + 1
         stats.locations = stats.locations + 1
-        point.job = ttymap.http.fetch_cached(url, ttl())
+        p.job = ttymap.http.fetch_cached(url, ttl())
     else
-        point.job = ttymap.http.fetch_cached(url, ttl(), { cache_only = true })
+        p.job = ttymap.http.fetch_cached(url, ttl(), { cache_only = true })
     end
 end
 
@@ -412,7 +412,7 @@ local function drain_point()
     local body, err, stale = point.job:try_take()
     if body == nil and err == nil then return end
     point.job = nil
-    if point.phase == "cache" and not body then return point_fetch("net") end
+    if point.phase == "cache" and not body then return point_fetch(point, "net") end
     if body then
         local list, perr = api.parse(body)
         point.series = list and list[1]
@@ -448,7 +448,7 @@ local function open_point(lon, lat)
     lon, lat = api.snap(lon, lat)
     if point and point.job then point.job:cancel() end
     point = { lon = lon, lat = lat, at = at, want_name = true }
-    point_fetch("cache")
+    point_fetch(point, "cache")
     if not w then
         w = ttymap.window.open({
             name = "weather",

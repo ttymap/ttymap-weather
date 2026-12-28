@@ -23,7 +23,7 @@ local function fmt_temp(t) return t and ("%3d°"):format(math.floor(t + 0.5)) or
 
 local function fmt_wind(s, d)
     if not s then return "      ?" end
-    return ("%s %2d m/s"):format(d and look.arrow(d, 0, s >= 15) or " ", math.floor(s + 0.5))
+    return ("%s %2d m/s"):format(d and look.arrow(d, 0) or " ", math.floor(s + 0.5))
 end
 
 local function fmt_rain(r)
