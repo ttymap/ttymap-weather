@@ -1,17 +1,39 @@
 # ttymap-weather
 
-The wind over the map for [ttymap](https://github.com/Kohei-Wada/ttymap), flat
+The wind on the map for [ttymap](https://github.com/Kohei-Wada/ttymap), flat
 or in 3D: as arrows with the speed in m/s, or as trails that drift with it.
-The data comes from [Open-Meteo](https://open-meteo.com/).
+The rest of the weather is in a window for one point: the sky, temperature,
+wind and rain there now, and the temperature, rain, its chance and wind for
+each of the next twelve hours. The data comes from
+[Open-Meteo](https://open-meteo.com/).
 
-Open the palette with `:` and run **Toggle weather**. It is off until you do,
-and while off it asks nothing and costs nothing per frame.
+Open the palette with `:` and run **Toggle weather**, or press `W`. It is off
+until you do, and while off it asks nothing and costs nothing per frame.
+
+![The wind around Tokyo Bay, and the weather in Tokyo](assets/weather.png)
+
+## Install
+
+ttymap does not fetch this plugin by default. Declare it in your `init.lua`
+(`~/.config/ttymap/init.lua`); if it already calls
+`require("ttymap.pack").setup`, add the line to that list:
+
+```lua
+require("ttymap.pack").setup({
+    "ttymap/ttymap-weather",
+})
+```
+
+ttymap fetches it with `git` when it next starts, and it works as soon as it
+arrives. It needs ttymap 0.16.0 or later (`ttymap-version`).
+
+## Commands
 
 | Command | Key | What it does |
 | --- | --- | --- |
 | **Toggle weather** | | the wind on or off |
 | **Weather: wind animation** | `W` | trails ↔ arrows; turns the wind on if it is off |
-| **Weather at the point (mouse, else center)** | | a window with the weather at one point and the next twelve hours |
+| **Weather at the point (mouse, else center)** | | a window with the weather at one point and the next twelve hours; `q` or `Esc` closes it |
 
 The commands have ids (`weather`, `weather_flow`, `weather_point`); bind
 another key with `ttymap.keymap.set("weather", "<key>")`.
@@ -28,10 +50,6 @@ step redraws the whole picture; they cover the same ground a second either
 way. Moving, turning or zooming the map keeps its frame rate, and
 the trails stay on the ground while it moves.
 
-On a ttymap without `on_tick`'s `animate` option the trails move
-at the map's overlay rate, and without `halo = false` they draw with the dark
-band of an ordinary line; nothing else changes.
-
 Both follow `ttymap.opt.render.style`, with deeper colours for `"bright"`.
 
 ## Options
@@ -44,7 +62,7 @@ require("ttymap.pack").setup({
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `look` | `"glyph-speed"` | `"glyph-speed"` or `"flow"` |
+| `look` | `"glyph-speed"` | the look it starts in: `"glyph-speed"` or `"flow"` |
 | `stride` | `4` | ask for every n-th point of the lattice each way and interpolate the rest |
 | `at` | `false` | a past time to show, such as `"2024-08-16T09:00Z"`, from Open-Meteo's historical forecasts |
 | `endpoint` | `false` | another Open-Meteo compatible URL |
@@ -70,10 +88,10 @@ once the map has been still, in blocks of points, and keeps each answer on
 disk for an hour, the models' update interval (answers about the past for 30
 days), so a small pan or the next start asks nothing new.
 
-Open-Meteo's free API is for non-commercial use, at most 600 calls a minute,
-5,000 an hour and 10,000 a day, applied by address and by application
-([terms](https://open-meteo.com/en/terms)). If it refuses, the plugin says so
-and tries again a minute later.
+Open-Meteo's free API is for non-commercial use, with fewer than 10,000 calls a
+day, 5,000 an hour and 600 a minute; its rate limits are applied by IP
+addresses and application ([terms](https://open-meteo.com/en/terms)). If it
+refuses, the plugin says so and tries again a minute later.
 
 ## Attribution
 
@@ -84,7 +102,7 @@ puts "Weather: Open-Meteo.com (CC BY 4.0)" on ttymap's attribution line.
 ## Tests
 
 ```sh
-TTYMAP=/path/to/ttymap lua5.4 test/run.lua
+ttymap test
 ```
 
 ## License
