@@ -21,10 +21,10 @@ local window = require("ttymap.window")
 
 local DEFAULTS = {
     look = "glyph-speed", -- "glyph-speed" | "flow"
-    stride = 4,           -- ask for every n-th lattice point each way, interpolate the rest
-    at = false,           -- a past time to show, "2024-08-16T09:00Z"; false = now
-    endpoint = false,     -- another Open-Meteo compatible URL
-    settle_secs = 0.7,    -- how long the map stays still before it asks
+    stride = 4, -- ask for every n-th lattice point each way, interpolate the rest
+    at = false, -- a past time to show, "2024-08-16T09:00Z"; false = now
+    endpoint = false, -- another Open-Meteo compatible URL
+    settle_secs = 0.7, -- how long the map stays still before it asks
     legend = true,
 }
 
@@ -34,19 +34,19 @@ local RETRY_SECS = 60
 local CHECK_SECS = 60
 
 local settings = DEFAULTS
-local at = nil        -- unix seconds of `settings.at`
+local at = nil -- unix seconds of `settings.at`
 
 local overlay = false -- the lattice is on
 local tick = nil
 local marks = nil
 local credit = nil
 
-local blocks = {}     -- key → { url, points, job, phase, fetched_at, stale_age, retry_at, err }
-local values = {}     -- lattice key → series
+local blocks = {} -- key → { url, points, job, phase, fetched_at, stale_age, retry_at, err }
+local values = {} -- lattice key → series
 local queue = {}
 local inflight = 0
 local layout = nil
-local wanted = {}     -- block keys the layout needs
+local wanted = {} -- block keys the layout needs
 local marks_dirty = false
 local style = "dark"
 local labels_seen = nil -- the map's names when the marks were built
@@ -54,11 +54,11 @@ local labels_at = 0
 
 local last_cam, moved_at, dirty = nil, 0, true
 local last_check = 0
-local cursor = nil    -- { lon, lat } under the mouse, last frame
+local cursor = nil -- { lon, lat } under the mouse, last frame
 
 local stats = { requests = 0, locations = 0, cache_hits = 0, failures = 0, started = os.time() }
 
-local point = nil     -- { lon, lat, name, series, job, phase, status }
+local point = nil -- { lon, lat, name, series, job, phase, status }
 local w = nil
 
 local function now_t() return at or os.time() end
@@ -93,8 +93,12 @@ local function value_at(level, i, j)
     local i0, j0 = i // k * k, j // k * k
     local fx, fy = (i - i0) / k, (j - j0) / k
     local u, v, wt = 0, 0, 0
-    for _, c in ipairs({ { i0, j0, (1 - fx) * (1 - fy) }, { i0 + k, j0, fx * (1 - fy) },
-                         { i0, j0 + k, (1 - fx) * fy }, { i0 + k, j0 + k, fx * fy } }) do
+    for _, c in ipairs({
+        { i0, j0, (1 - fx) * (1 - fy) },
+        { i0 + k, j0, fx * (1 - fy) },
+        { i0, j0 + k, (1 - fx) * fy },
+        { i0 + k, j0 + k, fx * fy },
+    }) do
         local q, wgt = asked_value(level, c[1], c[2]), c[3]
         if q and q.speed and q.dir and wgt > 0 then
             local r = math.rad(q.dir)
@@ -115,8 +119,12 @@ local function wind_at(lon, lat)
     local si, sj = math.floor(fi), math.floor(fj)
     local fx, fy = fi - si, fj - sj
     local e, n, wsum = 0, 0, 0
-    for _, c in ipairs({ { 0, 0, (1 - fx) * (1 - fy) }, { 1, 0, fx * (1 - fy) },
-                         { 0, 1, (1 - fx) * fy }, { 1, 1, fx * fy } }) do
+    for _, c in ipairs({
+        { 0, 0, (1 - fx) * (1 - fy) },
+        { 1, 0, fx * (1 - fy) },
+        { 0, 1, (1 - fx) * fy },
+        { 1, 1, fx * fy },
+    }) do
         local q = asked_value(layout.level, (si + c[1]) * k, (sj + c[2]) * k)
         if q and q.speed and q.dir then
             local r = math.rad(q.dir)
@@ -224,9 +232,7 @@ local function refresh_wanted()
         local b = blocks[key]
         local expired = b.fetched_at and t - b.fetched_at >= ttl()
         local missing = not b.fetched_at
-        if (expired or missing) and (not b.retry_at or t >= b.retry_at) then
-            want(key, b)
-        end
+        if (expired or missing) and (not b.retry_at or t >= b.retry_at) then want(key, b) end
     end
     pump()
 end
@@ -255,19 +261,23 @@ local function relayout(frame)
     -- points round it.
     local function need(i, j)
         local i0, j0 = i // k * k, j // k * k
-        local corners = k > 1 and { { i0, j0 }, { i0 + k, j0 }, { i0, j0 + k }, { i0 + k, j0 + k } }
-            or { { i, j } }
+        local corners = k > 1 and { { i0, j0 }, { i0 + k, j0 }, { i0, j0 + k }, { i0 + k, j0 + k } } or { { i, j } }
         for _, c in ipairs(corners) do
             local bi, bj, key = lattice.block_of(layout.level, c[1], c[2], k)
             if not blocks[key] then
                 local pts = lattice.block_points(step, bi, bj, k)
-                blocks[key] = { url = api.lattice_url(pts, at, settings.endpoint or nil),
-                                points = pts, level = layout.level }
+                blocks[key] = {
+                    url = api.lattice_url(pts, at, settings.endpoint or nil),
+                    points = pts,
+                    level = layout.level,
+                }
             end
             wanted[key] = true
         end
     end
-    for _, p in ipairs(layout.points) do need(p.i, p.j) end
+    for _, p in ipairs(layout.points) do
+        need(p.i, p.j)
+    end
     refresh_wanted()
     marks_dirty = true
 end
@@ -307,14 +317,22 @@ local function build_marks(frame)
     if settings.look == "glyph-speed" then
         labels_seen = labels_key(frame)
         list = look.marks(layout.points, function(p) return value_at(level, p.i, p.j) end, {
-            heading = layout.heading, alt = layout.alt, mpc = layout.mpc, lat0 = layout.lat0,
-            style = style, keep = label_cells(frame),
+            heading = layout.heading,
+            alt = layout.alt,
+            mpc = layout.mpc,
+            lat0 = layout.lat0,
+            style = style,
+            keep = label_cells(frame),
         })
     end
     if point and w then
         list[#list + 1] = { lon = point.lon, lat = point.lat, alt = layout.alt, glyph = "◎", color = "accent_alt" }
     end
-    if marks then marks:set(list) else marks = ttymap.map.add_marks(list) end
+    if marks then
+        marks:set(list)
+    else
+        marks = ttymap.map.add_marks(list)
+    end
 end
 
 ------------------------------------------------------------
@@ -332,7 +350,11 @@ local function status()
     for key in pairs(wanted) do
         local b = blocks[key]
         if not b.fetched_at then
-            if b.err then failing, err = true, err or b.err else loading = loading + 1 end
+            if b.err then
+                failing, err = true, err or b.err
+            else
+                loading = loading + 1
+            end
         end
         if b.stale_age or (b.err and b.fetched_at) then
             failing, err = true, err or b.err
@@ -342,8 +364,7 @@ local function status()
     end
     if failing then
         local why = (err and err:match("refused")) and "refused" or "no answer"
-        return oldest and ("weather: %s, data %s old"):format(why, ago(oldest))
-            or ("weather: %s"):format(why)
+        return oldest and ("weather: %s, data %s old"):format(why, ago(oldest)) or ("weather: %s"):format(why)
     end
     if loading > 0 then return "weather: loading" end
     return nil
@@ -372,9 +393,7 @@ end
 -- The chosen point
 ------------------------------------------------------------
 
-local function point_lines()
-    return panel.lines(point)
-end
+local function point_lines() return panel.lines(point) end
 
 local function point_fetch(phase)
     local url = api.point_url(point.lon, point.lat, 13, at, settings.endpoint or nil)
@@ -398,7 +417,8 @@ local function drain_point()
         local list, perr = api.parse(body)
         point.series = list and list[1]
         point.status = perr and ("weather: " .. perr)
-            or stale and ("no answer, data %s old"):format(ago(stale.age)) or nil
+            or stale and ("no answer, data %s old"):format(ago(stale.age))
+            or nil
         if stale then stats.failures = stats.failures + 1 end
         if point.phase == "cache" then stats.cache_hits = stats.cache_hits + 1 end
     else
@@ -410,10 +430,16 @@ end
 local ensure_tick
 
 local function close_point()
-    if w then w:close(); w = nil end
+    if w then
+        w:close()
+        w = nil
+    end
     if point and point.job then point.job:cancel() end
     point = nil
-    if credit and not overlay then credit:remove(); credit = nil end
+    if credit and not overlay then
+        credit:remove()
+        credit = nil
+    end
     marks_dirty = true
     ensure_tick()
 end
@@ -430,7 +456,10 @@ local function open_point(lon, lat)
             keys = { { key = "q / Esc", label = "close" } },
             render = point_lines,
             handle_key = function(key)
-                if window.is_close_key(key) then close_point(); return nil end
+                if window.is_close_key(key) then
+                    close_point()
+                    return nil
+                end
                 return { ignore = true }
             end,
         })
@@ -445,8 +474,16 @@ end
 
 local function cam_key(frame)
     local c = frame:camera()
-    return ("%.5f|%.5f|%.3f|%.1f|%.1f|%s|%d|%d"):format(c.lon, c.lat, c.zoom, c.heading, c.pitch, c.mode,
-        frame:area_width(), frame:area_height())
+    return ("%.5f|%.5f|%.3f|%.1f|%.1f|%s|%d|%d"):format(
+        c.lon,
+        c.lat,
+        c.zoom,
+        c.heading,
+        c.pitch,
+        c.mode,
+        frame:area_width(),
+        frame:area_height()
+    )
 end
 
 -- Trails take the map's dots in their colour rather than clear a band
@@ -544,12 +581,21 @@ local function set_overlay(on)
         credit = credit or attribution.add(CREDIT)
         last_cam, dirty = nil, true
     else
-        if marks then marks:remove(); marks = nil end
+        if marks then
+            marks:remove()
+            marks = nil
+        end
         flow_state = flow.new()
-        if credit and not point then credit:remove(); credit = nil end
+        if credit and not point then
+            credit:remove()
+            credit = nil
+        end
         wanted, queue, layout = {}, {}, nil
         for _, b in pairs(blocks) do
-            if b.job then b.job:cancel(); b.job = nil end
+            if b.job then
+                b.job:cancel()
+                b.job = nil
+            end
             b.queued = false
         end
         inflight = 0
@@ -586,7 +632,9 @@ local function toggle_flow()
 end
 
 local function known_look(name)
-    for _, n in ipairs(look.NAMES) do if n == name then return true end end
+    for _, n in ipairs(look.NAMES) do
+        if n == name then return true end
+    end
     return false
 end
 
@@ -595,10 +643,14 @@ local M = {}
 -- What the plugin counted, for `ttymap ctl call weather_stats`.
 function M.stats()
     local out = {}
-    for k, v in pairs(stats) do out[k] = v end
+    for k, v in pairs(stats) do
+        out[k] = v
+    end
     out.uptime = os.time() - stats.started
     local n = 0
-    for _ in pairs(wanted) do n = n + 1 end
+    for _ in pairs(wanted) do
+        n = n + 1
+    end
     out.blocks_wanted = n
     out.points_shown = layout and #layout.points or 0
     out.step = layout and layout.step or nil
@@ -614,27 +666,42 @@ function M.setup(opts)
     end
 
     ttymap.register_palette_command({
-        id = "weather", label = "Toggle weather",
+        id = "weather",
+        label = "Toggle weather",
         invoke = function() set_overlay(not overlay) end,
     })
     ttymap.register_palette_command({
-        id = "weather_point", label = "Weather at the point (mouse, else center)",
+        id = "weather_point",
+        label = "Weather at the point (mouse, else center)",
         invoke = choose_point,
     })
     ttymap.register_palette_command({
-        id = "weather_flow", label = "Weather: wind animation", key = "W",
+        id = "weather_flow",
+        label = "Weather: wind animation",
+        key = "W",
         invoke = toggle_flow,
     })
     ttymap.ctl.handle("weather", {
         doc = "The weather overlay: turn it on or off, pick a look or a point, and read what it asked",
-        params = { on = "boolean?", look = '"glyph-speed"|"flow"?',
-                   stride = "number?", lon = "number?", lat = "number?", close = "boolean?" },
+        params = {
+            on = "boolean?",
+            look = '"glyph-speed"|"flow"?',
+            stride = "number?",
+            lon = "number?",
+            lat = "number?",
+            close = "boolean?",
+        },
     }, function(p, reply)
         if p.look then
-            if not known_look(p.look) then return reply(nil, "look must be one of " .. table.concat(look.NAMES, ", ")) end
+            if not known_look(p.look) then
+                return reply(nil, "look must be one of " .. table.concat(look.NAMES, ", "))
+            end
             set_look(p.look)
         end
-        if p.stride then settings.stride = math.max(1, math.floor(p.stride)); dirty, last_cam = true, nil end
+        if p.stride then
+            settings.stride = math.max(1, math.floor(p.stride))
+            dirty, last_cam = true, nil
+        end
         if p.on ~= nil then set_overlay(p.on) end
         if p.lon and p.lat then
             credit = credit or attribution.add(CREDIT)

@@ -37,8 +37,12 @@ end
 function M.lines(p)
     local lines = {}
     local function line(...) lines[#lines + 1] = { ... } end
-    local where = ("%.2f°%s %.2f°%s"):format(math.abs(p.lat), p.lat >= 0 and "N" or "S",
-        math.abs(p.lon), p.lon >= 0 and "E" or "W")
+    local where = ("%.2f°%s %.2f°%s"):format(
+        math.abs(p.lat),
+        p.lat >= 0 and "N" or "S",
+        math.abs(p.lon),
+        p.lon >= 0 and "E" or "W"
+    )
     line({ text = p.name or where, style = "accent" })
     if p.name then line({ text = where, style = "muted" }) end
     local s = p.series
@@ -50,22 +54,28 @@ function M.lines(p)
     local i = api.hour_index(s, t)
     local temp, rain, speed, dir, code = s.temp[i], s.precip[i], s.speed[i], s.dir[i], s.code[i]
     line({ text = "" })
-    line({ text = os.date(p.at and "%Y-%m-%d %H:%M" or "Now %H:%M", s.time[i]) .. "  ", style = "muted" },
-         { text = api.describe(code), style = "body" })
-    line({ text = fmt_temp(temp), style = "body" },
-         { text = "  " .. fmt_wind(speed, dir), style = wind_style(speed) },
-         { text = "  " .. fmt_rain(rain), style = rain_style(rain) })
+    line(
+        { text = os.date(p.at and "%Y-%m-%d %H:%M" or "Now %H:%M", s.time[i]) .. "  ", style = "muted" },
+        { text = api.describe(code), style = "body" }
+    )
+    line(
+        { text = fmt_temp(temp), style = "body" },
+        { text = "  " .. fmt_wind(speed, dir), style = wind_style(speed) },
+        { text = "  " .. fmt_rain(rain), style = rain_style(rain) }
+    )
     line({ text = "" })
     line({ text = "        °C    rain  prob  wind", style = "muted" })
     for n = i + 1, #s.time do
         local r = s.precip[n]
         local prob = s.prob[n]
-        line({ text = os.date("%H:%M", s.time[n]) .. " ", style = "muted" },
-             { text = fmt_temp(s.temp[n]), style = "body" },
-             { text = " " .. fmt_rain(r), style = rain_style(r) },
-             { text = bar(r), style = rain_style(r) },
-             { text = prob and ("%4d%%"):format(prob) or "    ?", style = "muted" },
-             { text = "  " .. fmt_wind(s.speed[n], s.dir[n]), style = wind_style(s.speed[n]) })
+        line(
+            { text = os.date("%H:%M", s.time[n]) .. " ", style = "muted" },
+            { text = fmt_temp(s.temp[n]), style = "body" },
+            { text = " " .. fmt_rain(r), style = rain_style(r) },
+            { text = bar(r), style = rain_style(r) },
+            { text = prob and ("%4d%%"):format(prob) or "    ?", style = "muted" },
+            { text = "  " .. fmt_wind(s.speed[n], s.dir[n]), style = wind_style(s.speed[n]) }
+        )
     end
     if p.status then line({ text = p.status, style = "muted" }) end
     return lines

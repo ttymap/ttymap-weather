@@ -48,7 +48,9 @@ end
 
 local function band(speed)
     local b = 1
-    for n, s in ipairs(look.WIND.dark) do if speed >= s[1] then b = n end end
+    for n, s in ipairs(look.WIND.dark) do
+        if speed >= s[1] then b = n end
+    end
     return b
 end
 
@@ -59,8 +61,14 @@ local function spawn(frame)
     for _ = 1, 8 do
         local lon, lat = frame:unproject(math.random(0, w - 1), math.random(0, h - 3))
         if lon then
-            return { pts = { { lon, lat } }, age = 0, life = M.LIFE_MIN + math.random() * (M.LIFE_MAX - M.LIFE_MIN),
-                     since = 0, lon = lon, lat = lat }
+            return {
+                pts = { { lon, lat } },
+                age = 0,
+                life = M.LIFE_MIN + math.random() * (M.LIFE_MAX - M.LIFE_MIN),
+                since = 0,
+                lon = lon,
+                lat = lat,
+            }
         end
     end
 end
@@ -80,7 +88,9 @@ function M.step(state, frame, dt, wind, style)
         if not t then break end
         trails[#trails + 1] = t
     end
-    while #trails > want do trails[#trails] = nil end
+    while #trails > want do
+        trails[#trails] = nil
+    end
     local out = {}
     for n = 1, #trails do
         local t = trails[n]
@@ -89,7 +99,11 @@ function M.step(state, frame, dt, wind, style)
         local col = e and frame:project(t.lon, t.lat)
         if t.age > t.life or not col then
             local fresh = spawn(frame)
-            if fresh then trails[n] = fresh else t.age = 0 end
+            if fresh then
+                trails[n] = fresh
+            else
+                t.age = 0
+            end
         else
             local k = M.PACE * mpc * dt
             local coslat = math.max(math.cos(math.rad(t.lat)), 0.05)
@@ -107,11 +121,15 @@ function M.step(state, frame, dt, wind, style)
                 local b = band(t.speed)
                 local head = { { t.lon, t.lat } }
                 local half = math.max(2, #pts // 2)
-                for m = 1, half do head[#head + 1] = pts[m] end
+                for m = 1, half do
+                    head[#head + 1] = pts[m]
+                end
                 out[#out + 1] = { head, heads[b] }
                 if #pts > half then
                     local tail = {}
-                    for m = half, #pts do tail[#tail + 1] = pts[m] end
+                    for m = half, #pts do
+                        tail[#tail + 1] = pts[m]
+                    end
                     out[#out + 1] = { tail, tails[b] }
                 end
             end
@@ -124,9 +142,7 @@ end
 --- one, at every call on the flat map, in 3D only once `STEP_3D` has
 --- passed and otherwise the very same lines as before.
 function M.tick(state, frame, t, three_d, wind, style)
-    if state.at and three_d and t - state.at < M.STEP_3D - EARLY then
-        return state.lines
-    end
+    if state.at and three_d and t - state.at < M.STEP_3D - EARLY then return state.lines end
     local dt = state.at and t - state.at or 0
     state.at = t
     state.lines = M.step(state, frame, dt, wind, style)
