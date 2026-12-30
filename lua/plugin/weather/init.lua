@@ -690,9 +690,7 @@ function M.setup(opts)
         error("weather: look must be one of " .. table.concat(look.NAMES, ", "), 2)
     end
 
-    if settings.sky and not ttymap.map.set_weather then
-        ttymap.notify("weather: the sky needs a newer ttymap")
-    elseif settings.sky then
+    if settings.sky then
         skies = sky.new(stats, at, ttl(), settings.endpoint or nil)
         ensure_tick()
     end

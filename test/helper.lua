@@ -94,15 +94,14 @@ function H.start(opts, disk)
     end
 
     ttymap.clock = function() return S.clock or S.wall end
-    -- Passed on to the ttymap that runs the tests, if it has one.
     local set_weather = ttymap.map.set_weather
     ttymap.map.set_weather = function(w)
-        local real = set_weather and set_weather(w)
+        local real = set_weather(w)
         S.sky, S.skies = w, S.skies + 1
         return {
             remove = function()
                 if S.sky == w then S.sky = nil end
-                if real then real:remove() end
+                real:remove()
             end,
         }
     end

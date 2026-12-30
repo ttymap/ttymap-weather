@@ -26,7 +26,7 @@ require("ttymap.pack").setup({
 ```
 
 ttymap fetches it with `git` when it next starts, and it works as soon as it
-arrives. It needs ttymap 0.16.0 or later (`ttymap-version`).
+arrives. It needs ttymap 0.22.0 or later (`ttymap-version`).
 
 ## Commands
 
@@ -60,9 +60,6 @@ clouds, fog, rain, snow and thunderstorms, whether the wind is shown or not. It
 changes as you fly, and with the hour of ttymap's clock, as far as the forecast
 reaches: from an hour ago to about two ahead. From 12 km up, with ttymap's own
 sky off and on the flat map there is none, and nothing is asked for it.
-
-It needs a ttymap with `ttymap.map.set_weather`. An older one says so and shows
-the rest as before.
 
 ## Options
 

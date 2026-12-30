@@ -135,18 +135,6 @@ describe("the sky", function()
         assert(#S.requests == n, "asked for a point it had")
     end)
 
-    it("says so on a ttymap that cannot, and leaves the rest working", function()
-        local S = H.start()
-        S.stop()
-        local said
-        ttymap.notify = function(m) said = m end
-        package.loaded["plugin.weather"] = nil
-        ttymap.map.set_weather = nil
-        require("plugin.weather").setup({ sky = true })
-        assert(said and said:find("newer ttymap", 1, true), tostring(said))
-        assert(S.ticking() == 0)
-    end)
-
     it("reads the codes: fog, snow, storms, and rain whose hour had none", function()
         local function at(v)
             local list = assert(require("plugin.weather.api").parse(answer(v)))
