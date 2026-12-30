@@ -3,7 +3,8 @@
 -- The wind on a sparse lattice of points over what the map shows, flat or
 -- 3D, as arrows with their speed or as trails that drift with it, and a
 -- window for one chosen point. Off until "Toggle weather" or `W`; while
--- off it registers no tick and asks nothing.
+-- off it registers no tick and asks nothing. With `sky` it also gives the
+-- 3D view's sky the weather there (`sky.lua`), the wind on or off.
 --
 -- Requests: the lattice is fixed in degrees and asked for in blocks
 -- (`lattice.lua`), only once the map has been still for `settle_secs`,
@@ -14,6 +15,7 @@ local lattice = require("plugin.weather.lattice")
 local look = require("plugin.weather.look")
 local panel = require("plugin.weather.panel")
 local flow = require("plugin.weather.flow")
+local sky = require("plugin.weather.sky")
 local options = require("ttymap.options")
 local attribution = require("ttymap.attribution")
 local fmt = require("ttymap.fmt")
@@ -26,6 +28,7 @@ local DEFAULTS = {
     endpoint = false, -- another Open-Meteo compatible URL
     settle_secs = 0.7, -- how long the map stays still before it asks
     legend = true,
+    sky = false, -- the 3D view's sky follows the weather under the camera
 }
 
 local CREDIT = "Weather: Open-Meteo.com (CC BY 4.0)"
@@ -40,6 +43,7 @@ local overlay = false -- the lattice is on
 local tick = nil
 local marks = nil
 local credit = nil
+local skies = nil -- the sky, with `settings.sky`
 
 local blocks = {} -- key → { url, points, job, phase, fetched_at, stale_age, retry_at, err }
 local values = {} -- lattice key → series
@@ -267,7 +271,7 @@ local function relayout(frame)
             if not blocks[key] then
                 local pts = lattice.block_points(step, bi, bj, k)
                 blocks[key] = {
-                    url = api.lattice_url(pts, at, settings.endpoint or nil),
+                    url = api.lattice_url(pts, at, settings.endpoint or nil, skies ~= nil),
                     points = pts,
                     level = layout.level,
                 }
@@ -389,6 +393,17 @@ local function draw_legend(frame)
     if s then frame:text_at(col, row, "  " .. s, "muted") end
 end
 
+-- The credit stands while anything of Open-Meteo's shows.
+local function keep_credit()
+    local need = overlay or point ~= nil or (skies ~= nil and skies.shows())
+    if need and not credit then
+        credit = attribution.add(CREDIT)
+    elseif credit and not need then
+        credit:remove()
+        credit = nil
+    end
+end
+
 ------------------------------------------------------------
 -- The chosen point
 ------------------------------------------------------------
@@ -436,10 +451,7 @@ local function close_point()
     end
     if point and point.job then point.job:cancel() end
     point = nil
-    if credit and not overlay then
-        credit:remove()
-        credit = nil
-    end
+    keep_credit()
     marks_dirty = true
     ensure_tick()
 end
@@ -465,12 +477,26 @@ local function open_point(lon, lat)
         })
     end
     marks_dirty = true
+    keep_credit()
     ensure_tick()
 end
 
 ------------------------------------------------------------
 -- The tick
 ------------------------------------------------------------
+
+-- How far from the eye an asked-for point still tells its weather.
+local SKY_REACH = 0.25
+
+-- The series of the asked-for lattice point nearest lon, lat, if near.
+local function known_sky(lon, lat)
+    if not layout then return nil end
+    local k, step = settings.stride, layout.step
+    local i = math.floor(lon / step / k + 0.5) * k
+    local j = math.floor(lat / (step / 2) / k + 0.5) * k
+    if math.abs(i * step - lon) > SKY_REACH or math.abs(j * step / 2 - lat) > SKY_REACH then return nil end
+    return values[lattice.key(layout.level, i, j)]
+end
 
 local function cam_key(frame)
     local c = frame:camera()
@@ -512,6 +538,10 @@ local function on_tick(frame)
     end
     local lon, lat = frame:cursor()
     cursor = lon and { lon = lon, lat = lat } or nil
+    if skies then
+        skies.tick(frame, known_sky)
+        keep_credit()
+    end
     if not overlay then return end
 
     local k = cam_key(frame)
@@ -563,7 +593,7 @@ local function subscribe(animate)
 end
 
 ensure_tick = function()
-    local need = overlay or point ~= nil
+    local need = overlay or point ~= nil or skies ~= nil
     local animate = need and overlay and settings.look == "flow" and not camera_moving
     if tick and (not need or animate ~= animating) then
         tick:remove()
@@ -578,7 +608,6 @@ local function set_overlay(on)
     if on == overlay then return end
     overlay = on
     if on then
-        credit = credit or attribution.add(CREDIT)
         last_cam, dirty = nil, true
     else
         if marks then
@@ -586,10 +615,6 @@ local function set_overlay(on)
             marks = nil
         end
         flow_state = flow.new()
-        if credit and not point then
-            credit:remove()
-            credit = nil
-        end
         wanted, queue, layout = {}, {}, nil
         for _, b in pairs(blocks) do
             if b.job then
@@ -600,6 +625,7 @@ local function set_overlay(on)
         end
         inflight = 0
     end
+    keep_credit()
     ensure_tick()
 end
 
@@ -609,7 +635,6 @@ local function choose_point()
         local cam = ttymap.map.camera()
         c = { lon = cam.lon, lat = cam.lat }
     end
-    credit = credit or attribution.add(CREDIT)
     open_point(c.lon, c.lat)
 end
 
@@ -665,6 +690,11 @@ function M.setup(opts)
         error("weather: look must be one of " .. table.concat(look.NAMES, ", "), 2)
     end
 
+    if settings.sky then
+        skies = sky.new(stats, at, ttl(), settings.endpoint or nil)
+        ensure_tick()
+    end
+
     ttymap.register_palette_command({
         id = "weather",
         label = "Toggle weather",
@@ -703,10 +733,7 @@ function M.setup(opts)
             dirty, last_cam = true, nil
         end
         if p.on ~= nil then set_overlay(p.on) end
-        if p.lon and p.lat then
-            credit = credit or attribution.add(CREDIT)
-            open_point(p.lon, p.lat)
-        end
+        if p.lon and p.lat then open_point(p.lon, p.lat) end
         if p.close then close_point() end
         reply(M.stats())
     end)
