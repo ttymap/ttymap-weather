@@ -14,6 +14,8 @@ M.HISTORICAL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 -- The lattice needs the wind; the point's window the rest too. Under ten
 -- variables count as one call per location.
 M.LATTICE_VARS = "wind_speed_10m,wind_direction_10m"
+-- The sky needs these too.
+M.SKY_VARS = "weather_code,cloud_cover,precipitation,visibility"
 M.POINT_VARS = "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,weather_code,"
     .. "precipitation_probability"
 
@@ -42,8 +44,9 @@ end
 local function base(endpoint, at) return endpoint or (at and M.HISTORICAL or M.FORECAST) end
 
 --- The URL for a list of points { lon, lat }, with the hours around `at`
---- (unix seconds, nil for now) the lattice shows.
-function M.lattice_url(points, at, endpoint)
+--- (unix seconds, nil for now) the lattice shows. With `sky`, what the
+--- sky needs too, for no more calls.
+function M.lattice_url(points, at, endpoint, sky)
     local lats, lons = {}, {}
     for n, p in ipairs(points) do
         lats[n], lons[n] = num(p.lat), num(p.lon)
@@ -52,7 +55,7 @@ function M.lattice_url(points, at, endpoint)
         base(endpoint, at),
         table.concat(lats, ","),
         table.concat(lons, ","),
-        M.LATTICE_VARS,
+        sky and (M.LATTICE_VARS .. "," .. M.SKY_VARS) or M.LATTICE_VARS,
         span(at, 1, 2)
     )
 end
@@ -75,9 +78,21 @@ function M.point_url(lon, lat, hours, at, endpoint)
     )
 end
 
+--- The URL for the weather the sky shows at one point.
+function M.sky_url(lon, lat, at, endpoint)
+    return ("%s?latitude=%s&longitude=%s&hourly=%s&timeformat=unixtime%s"):format(
+        base(endpoint, at),
+        num(lat),
+        num(lon),
+        M.SKY_VARS,
+        span(at, 1, 2)
+    )
+end
+
 --- The answers of a request, one per point in the order asked:
 --- { time = {...}, temp = {...}, precip = {...}, prob = {...},
----   speed = {...}, dir = {...}, code = {...} }, or nil and an error.
+---   speed = {...}, dir = {...}, code = {...}, cloud = {...},
+---   visibility = {...} }, or nil and an error.
 function M.parse(body)
     local data, err = ttymap.json.parse(body)
     if not data then return nil, err end
@@ -95,6 +110,8 @@ function M.parse(body)
             speed = h.wind_speed_10m or {},
             dir = h.wind_direction_10m or {},
             code = h.weather_code or {},
+            cloud = h.cloud_cover or {},
+            visibility = h.visibility or {},
         }
     end
     return out
@@ -140,6 +157,7 @@ local CODES = {
     [86] = "Heavy snow showers",
     [95] = "Thunderstorm",
     [96] = "Thunderstorm, hail",
+    [97] = "Heavy thunderstorm",
     [99] = "Thunderstorm, hail",
 }
 

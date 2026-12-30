@@ -30,8 +30,10 @@ end
 --- before left. Returns the state the tests read and drive:
 --- `requests` (URLs asked of the network), `lines` and `texts` (of the
 --- last frame), `answers` ({ url part, body or false, error }), `wall`
---- (what `os.time()` says), `labels` (the map's names), `cursor`, and
---- `old` (play a ttymap without `on_tick`'s `animate` and `polyline`'s `halo`).
+--- (what `os.time()` says), `clock` (the world's, if not the wall's),
+--- `sky` (the weather set now) and `skies` (how often one was), `labels`
+--- (the map's names), `cursor`, and `old` (play a ttymap without
+--- `on_tick`'s `animate` and `polyline`'s `halo`).
 function H.start(opts, disk)
     local S = {
         wall = 1723802400,
@@ -48,6 +50,7 @@ function H.start(opts, disk)
         animate = {},
         ctl = {},
         old = false,
+        skies = 0,
     }
 
     local real_time = os.time
@@ -87,6 +90,20 @@ function H.start(opts, disk)
                 return o2[1], o2[2], o2[3]
             end,
             cancel = function() end,
+        }
+    end
+
+    ttymap.clock = function() return S.clock or S.wall end
+    -- Passed on to the ttymap that runs the tests, if it has one.
+    local set_weather = ttymap.map.set_weather
+    ttymap.map.set_weather = function(w)
+        local real = set_weather and set_weather(w)
+        S.sky, S.skies = w, S.skies + 1
+        return {
+            remove = function()
+                if S.sky == w then S.sky = nil end
+                if real then real:remove() end
+            end,
         }
     end
 

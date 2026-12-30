@@ -8,7 +8,8 @@ each of the next twelve hours. The data comes from
 [Open-Meteo](https://open-meteo.com/).
 
 Open the palette with `:` and run **Toggle weather**, or press `W`. It is off
-until you do, and while off it asks nothing and costs nothing per frame.
+until you do, and while off it asks nothing and costs nothing per frame. With
+the `sky` option the 3D view also [shows the weather](#the-sky) you fly through.
 
 ![The wind around Tokyo Bay, and the weather in Tokyo](assets/weather.png)
 
@@ -52,6 +53,17 @@ the trails stay on the ground while it moves.
 
 Both follow `ttymap.opt.render.style`, with deeper colours for `"bright"`.
 
+## The sky
+
+With `sky = true` the 3D view shows the weather on the ground under the camera:
+clouds, fog, rain, snow and thunderstorms, whether the wind is shown or not. It
+changes as you fly, and with the hour of ttymap's clock, as far as the forecast
+reaches: from an hour ago to about two ahead. From 12 km up, with ttymap's own
+sky off and on the flat map there is none, and nothing is asked for it.
+
+It needs a ttymap with `ttymap.map.set_weather`. An older one says so and shows
+the rest as before.
+
 ## Options
 
 ```lua
@@ -68,6 +80,7 @@ require("ttymap.pack").setup({
 | `endpoint` | `false` | another Open-Meteo compatible URL |
 | `settle_secs` | `0.7` | how long the map stays still before it asks |
 | `legend` | `true` | the scale above the attribution line |
+| `sky` | `false` | the 3D view shows the [weather under the camera](#the-sky) |
 
 ## What is sent
 
@@ -77,7 +90,15 @@ Each request goes to `api.open-meteo.com` (with `at`,
 - the latitudes and longitudes of lattice points, a fixed grid in degrees
   over what the map shows;
 - for **Weather at the point**, that one point rounded to 0.05° (about 5 km);
+- with `sky = true`, the ground under the camera, rounded to 0.1° (about
+  10 km);
 - the variables and the hours asked for.
+
+The wind and the window ask after you press a key and the map is still.
+**The sky asks by itself**: in 3D under 12 km, when the camera comes to
+another rounded point, so a flight sends its way in steps of about 10 km. It
+asks at most every 30 seconds. With the wind on, it takes a wind point near the
+camera instead of asking, where there is one.
 
 Nothing else: no key, no account, no name, no location of yours.
 
@@ -86,7 +107,9 @@ Nothing else: no key, no account, no name, no location of yours.
 Open-Meteo counts each location of a request as one call. The plugin asks only
 once the map has been still, in blocks of points, and keeps each answer on
 disk for an hour, the models' update interval (answers about the past for 30
-days), so a small pan or the next start asks nothing new.
+days), so a small pan or the next start asks nothing new. The sky's requests
+are one call each, 120 an hour at most. When one fails, the last weather stays
+for its hour and the sky is clear after that.
 
 Open-Meteo's free API is for non-commercial use, with fewer than 10,000 calls a
 day, 5,000 an hour and 600 a minute; its rate limits are applied by IP
